@@ -15,10 +15,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import (biblioteca, checks, contracts, curacion as lib_curacion, doctor, gitdiff,
+from lib import (biblioteca, checks, cierre as lib_cierre, contracts,
+                 curacion as lib_curacion, doctor, gitdiff,
                  hallazgos as lib_hallazgos,  # noqa: E402
-                 harness, plugins, prueba_asistida, prueba_manual, senales, state,
-                 verificacion)
+                 harness, piezas as lib_piezas, plugins, prueba_asistida, prueba_manual,
+                 senales, state, verificacion)
 import report  # noqa: E402
 
 VALIDADORES = {
@@ -266,8 +267,39 @@ def cmd_pausar_fase(args) -> int:
 # Lo que el harness escribe en el proyecto mientras una fase está abierta: no es
 # parte del cambio de la fase, así que no mueve la huella.
 FUERA_DE_LA_HUELLA = (".harness/", ".claude/biblioteca/",
+                      f".claude/{lib_piezas.ARCHIVO}",
                       f".claude/{prueba_asistida.ARCHIVO}",
                       f".claude/agents/{prueba_asistida.AGENTE}")
+
+
+def _actualizar_cierre(raiz: Path, ticket_id: str, fase_id: str,
+                       solo_cerrada: bool = True) -> Path | None:
+    """Rearma `cierre.md` de la fase. Es una hoja derivada: si no se puede escribir
+    avisa y sigue, porque el estado que importa ya quedó guardado."""
+    try:
+        if solo_cerrada and not lib_cierre.datos(raiz, ticket_id, fase_id)["cerrada"]:
+            return None
+        return lib_cierre.escribir(raiz, ticket_id, fase_id)
+    except (OSError, ValueError) as error:
+        sys.stderr.write(f"HARNESS · no se pudo escribir el cierre de {ticket_id}/{fase_id}: "
+                         f"{error}\n")
+        return None
+
+
+def _decir_cierre(raiz: Path, ticket_id: str, fase_id: str) -> None:
+    """Para el momento en que la fase se cierra: rearma el cierre y dice dónde quedó."""
+    archivo = _actualizar_cierre(raiz, ticket_id, fase_id)
+    if archivo is not None:
+        print(f"Cierre de la fase: {archivo}")
+
+
+def _guardar_foto_de_piezas(raiz: Path, fase: dict, destino: Path) -> None:
+    """Con qué versión del agente, de las reglas y de los checks corrió el intento."""
+    try:
+        harness.write_json(destino / lib_piezas.ARCHIVO,
+                           lib_piezas.foto(raiz, fase.get("agente_ejecutor")))
+    except OSError as error:
+        sys.stderr.write(f"HARNESS · no se pudo guardar la foto de las piezas: {error}\n")
 
 
 ARCHIVO_BASE = "base.json"
@@ -383,6 +415,7 @@ def cmd_run_checks(args) -> int:
 
     destino = harness.intento_dir(raiz, ticket_id, fase["id"], estado["intento_actual"])
     harness.write_json(destino / "checks.json", resultado)
+    _guardar_foto_de_piezas(raiz, fase, destino)
     print(f"checks: {resultado['resultado']} — {len(bloqueantes)} error(es) bloqueante(s), "
           f"{len(hallazgos) - len(bloqueantes)} no bloqueante(s) → {destino / 'checks.json'}")
     if resultado["huella_cambio"] is not None:
@@ -402,6 +435,7 @@ def cmd_run_checks(args) -> int:
     nuevo = state.registrar_fallo(raiz, ticket_id, fase["id"], "check", razon)
     print(f"Fallo registrado. Estado: {nuevo['estado']}, "
           f"intento {nuevo['intento_actual']}/{nuevo['max_reintentos']}")
+    _decir_cierre(raiz, ticket_id, fase["id"])
     return 1
 
 
@@ -448,6 +482,7 @@ def cmd_record_veredicto(args) -> int:
         nuevo = state.registrar_fallo(raiz, ticket_id, fase["id"], "esceptico", razon)
         print(f"Escéptico rechazó. Estado: {nuevo['estado']}, "
               f"intento {nuevo['intento_actual']}/{nuevo['max_reintentos']}")
+        _decir_cierre(raiz, ticket_id, fase["id"])
         return 0
 
     if (fase.get("prueba_manual") or {}).get("requerida"):
@@ -458,6 +493,7 @@ def cmd_record_veredicto(args) -> int:
 
     state.aprobar_fase(raiz, ticket_id, fase["id"])
     print("Escéptico aprobó y la fase no requería prueba manual: fase aprobada.")
+    _decir_cierre(raiz, ticket_id, fase["id"])
     return 0
 
 
@@ -622,12 +658,14 @@ def cmd_record_manual(args) -> int:
         _decir(prueba_manual.aviso_del_probador(carpeta))
         state.aprobar_fase(raiz, ticket_id, fase["id"])
         print(f"Prueba manual OK. Fase {fase['id']} aprobada.")
+        _decir_cierre(raiz, ticket_id, fase["id"])
         return 0
 
     razon = f"prueba manual: falló en el paso {args.paso} — {args.observacion}"
     nuevo = state.registrar_fallo(raiz, ticket_id, fase["id"], "humano", razon)
     print(f"Prueba manual falló. Estado: {nuevo['estado']}, "
           f"intento {nuevo['intento_actual']}/{nuevo['max_reintentos']}")
+    _decir_cierre(raiz, ticket_id, fase["id"])
     return 0
 
 
@@ -740,6 +778,7 @@ def cmd_record_hallazgos(args) -> int:
         items.append(item)
     datos = {"ticket_id": ticket_id, "fase_id": fase_id, "hallazgos": items}
     md = lib_hallazgos.guardar(raiz, datos)
+    _actualizar_cierre(raiz, ticket_id, fase_id)
     if not nuevos:
         print("Sin hallazgos nuevos del reflector en esta fase.")
     else:
@@ -806,10 +845,12 @@ def cmd_resolver_hallazgo(args) -> int:
         entrada = biblioteca.registrar_falla(raiz, ref_efectiva, ref,
                                              hallazgo.get("leccion", ""), _hoy())
         lib_hallazgos.guardar(raiz, datos)
+        _actualizar_cierre(raiz, ticket_id, fase_id)
         print(f"Hallazgo {ref} aprobado como reincidencia de {ref_efectiva}: {entrada}")
         return 0
     entrada = biblioteca.escribir_entrada(raiz, ticket_id, fase_id, hallazgo, fecha=_hoy())
     lib_hallazgos.guardar(raiz, datos)
+    _actualizar_cierre(raiz, ticket_id, fase_id)
     print(f"Hallazgo {ref} {hallazgo['estado']}: {entrada}")
     return 0
 
@@ -849,9 +890,16 @@ def cmd_hallazgo(args) -> int:
 
     entrada = biblioteca.escribir_entrada(raiz, ticket_id, fase_id, nuevo, fecha=_hoy())
     lib_hallazgos.guardar(raiz, datos)
+    _actualizar_cierre(raiz, ticket_id, fase_id)
     ref = lib_hallazgos.referencia(ticket_id, fase_id, nuevo["id"])
     print(f"Hallazgo {ref} aprobado: {entrada}")
     return 0
+
+
+def _decir_version(cambio: dict) -> str:
+    """`.claude/agents/x.md v3` y si la versión es nueva o ya estaba registrada."""
+    texto = f"{cambio['ruta']} v{cambio['version']} (huella {cambio['huella']})"
+    return texto if cambio["nueva"] else f"{texto}, sin cambios desde esa versión"
 
 
 def cmd_hallazgo_hecho(args) -> int:
@@ -864,10 +912,65 @@ def cmd_hallazgo_hecho(args) -> int:
     if biblioteca.leer_entrada(raiz, args.id) is None:
         return _error(f"no se puede marcar {_fuera_de_entradas(raiz, args.id)}")
     fecha = _hoy()
-    anterior = biblioteca.marcar_implementada(raiz, args.id, args.nota, fecha)
-    print(f"Lección {args.id} implementada: {fecha} · {' '.join(args.nota.split())}")
+    # Las piezas se validan y se registran antes de marcar la lección: si una ruta
+    # está mal, la lección no queda como implementada por una pieza que no existe.
+    try:
+        rutas = [lib_piezas.normalizar(raiz, pieza) for pieza in args.pieza or []]
+        cambios = [lib_piezas.registrar(raiz, relativa, args.nota, fecha, leccion=args.id)
+                   for relativa in dict.fromkeys(rutas)]
+    except ValueError as error:
+        return _error(f"{error}. --pieza es la ruta del archivo que se cambió, por "
+                      f"ejemplo .claude/agents/<agente>.md o .claude/rules.json")
+    nota = " ".join(args.nota.split())
+    if cambios:
+        nota += " · " + ", ".join(f"{c['ruta']} v{c['version']}" for c in cambios)
+    anterior = biblioteca.marcar_implementada(raiz, args.id, nota, fecha)
+    print(f"Lección {args.id} implementada: {fecha} · {nota}")
+    for cambio in cambios:
+        print(f"Pieza registrada: {_decir_version(cambio)}")
     if anterior:
         print(f"Reemplaza la marca anterior: {anterior}")
+    ticket_id, fase_id, _ = args.id.split("/")
+    if state.leer_fase(raiz, ticket_id, fase_id) is not None:
+        _actualizar_cierre(raiz, ticket_id, fase_id)
+    return 0
+
+
+def cmd_registrar_pieza(args) -> int:
+    raiz = resolver_proyecto(args.project)
+    if not args.nota.strip():
+        return _error("--nota no puede estar vacía: di qué cambió en la pieza")
+    if args.leccion and not contracts.RE_REFERENCIA.fullmatch(args.leccion):
+        return _error(f"--leccion '{args.leccion}' no tiene la forma TICKET/fase_N/hN")
+    try:
+        cambio = lib_piezas.registrar(raiz, args.pieza, args.nota, _hoy(),
+                                      leccion=args.leccion)
+    except ValueError as error:
+        return _error(str(error))
+    print(f"Pieza registrada: {_decir_version(cambio)}")
+    return 0
+
+
+def cmd_cierre(args) -> int:
+    raiz = resolver_proyecto(args.project)
+    if bool(args.ticket) != bool(args.fase):
+        return _error("--ticket y --fase van juntos: indica los dos o ninguno")
+    if args.ticket:
+        error = _validar_ticket_y_fase(args.ticket, args.fase)
+        if error:
+            return _error(error)
+        ticket_id, fase_id = args.ticket, args.fase
+    else:
+        actual = harness.read_current(raiz) or {}
+        ticket_id, fase_id = actual.get("ticket_id"), actual.get("fase_id")
+        if not ticket_id or not fase_id:
+            return _error("no hay fase activa: indica cuál con --ticket <id> --fase fase_N")
+    try:
+        archivo = lib_cierre.escribir(raiz, ticket_id, fase_id)
+    except ValueError as error:
+        return _error(str(error))
+    sys.stdout.write(archivo.read_text(encoding="utf-8"))
+    print(f"\nCierre escrito en {archivo}")
     return 0
 
 
@@ -1208,7 +1311,26 @@ def construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--id", required=True, help="Referencia completa TICKET/fase_N/hN")
     p.add_argument("--nota", required=True, help="Qué pieza se hizo (commit, archivo)")
+    p.add_argument("--pieza", action="append", metavar="RUTA",
+                   help="Archivo del perfil que se cambió (agente, rules.json, check): "
+                        "registra su versión nueva (repetible)")
     p.set_defaults(func=cmd_hallazgo_hecho)
+
+    p = sub.add_parser("registrar-pieza",
+                       help="Registra el estado actual de una pieza como versión nueva")
+    p.add_argument("--project")
+    p.add_argument("--pieza", required=True, metavar="RUTA",
+                   help="El archivo: .claude/agents/<agente>.md, .claude/rules.json, un check")
+    p.add_argument("--nota", required=True, help="Qué cambió")
+    p.add_argument("--leccion", metavar="REF",
+                   help="La lección que motivó el cambio (TICKET/fase_N/hN), si la hay")
+    p.set_defaults(func=cmd_registrar_pieza)
+
+    p = sub.add_parser("cierre", help="Rearma y muestra el cierre de una fase")
+    p.add_argument("--project")
+    p.add_argument("--ticket", help="con --fase: una fase que no es la activa")
+    p.add_argument("--fase")
+    p.set_defaults(func=cmd_cierre)
 
     p = sub.add_parser("reconstruir-biblioteca", help="Regenera INDEX.md desde las entradas")
     p.add_argument("--project")

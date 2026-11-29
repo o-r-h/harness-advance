@@ -20,7 +20,10 @@ propuesta igual, indicando la fase cerrada:
    devuélvele el error al reflector **una vez** para que la corrija y vuelve a
    registrarla; si falla de nuevo, avisa al humano con el error tal cual y termina
    el turno: no escribas `hallazgos.json` a mano.
-3. Muestra el contenido de `hallazgos.md` y explica al humano sus opciones, con la
+3. Dile al humano la ruta de `cierre.md`, en la carpeta de la fase: el CLI ya dejó ahí
+   qué se encontró, quién lo atrapó y qué se corrigió. No lo reescribas ni lo resumas
+   de memoria: es una hoja derivada.
+   Muestra el contenido de `hallazgos.md` y explica al humano sus opciones, con la
    referencia completa que trae cada hallazgo (`TICKET/fase_N/hN`):
    `/hallazgo-ok <ref>`, `/hallazgo-editar <ref> "<lección>"`,
    `/hallazgo-no <ref> "<motivo>"` y `/hallazgo "<lección>"` para proponer una
