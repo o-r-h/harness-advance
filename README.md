@@ -25,6 +25,8 @@ checks) es Python puro, así que también se puede usar con otros modelos (ver
   - [Setup del proyecto: `/harness-setup`](#setup-del-proyecto-harness-setup)
   - [Ajustes del proyecto: `/harness-ajustes`](#ajustes-del-proyecto-harness-ajustes)
 - [Hallazgos y biblioteca de lecciones](#hallazgos-y-biblioteca-de-lecciones)
+  - [El cierre de cada fase](#el-cierre-de-cada-fase)
+  - [Versión del agente y de las reglas](#versión-del-agente-y-de-las-reglas)
   - [Curar la biblioteca](#curar-la-biblioteca)
 - [Instalación y despliegue](#instalación-y-despliegue)
 - [Uso diario](#uso-diario)
@@ -97,6 +99,8 @@ una lección pasa por el desarrollador antes de afectar a los tickets siguientes
 | **Biblioteca** | Las lecciones aprobadas viven en `<proyecto>/.claude/biblioteca/` y se versionan con el proyecto. El planner las lee en el ticket siguiente |
 | **"Dónde va cada corrección"** | Una escalera que dice qué pieza del harness corrige cada tipo de fallo (ver [docs/tecnico.md](docs/tecnico.md#dónde-va-cada-corrección)) |
 | **Reincidencias y deuda** | El reflector marca cuando un error ya estaba en la biblioteca; el humano marca cuándo construyó la pieza que pedía una lección; `report` cruza ambas cosas |
+| **Cierre de fase** | Al aprobar o escalar, el CLI escribe `cierre.md`: qué se encontró y quién lo atrapó, qué cambió entre intentos, qué lecciones quedaron y qué piezas se tocaron |
+| **Versión de las piezas** | El agente, `rules.json` y los checks llevan versión en `.claude/piezas.json`. Cada intento anota con cuál corrió, y `report` cruza las versiones con los fallos |
 | **Test de referencias** | Falla si un documento del harness nombra una skill, un agente, un subcomando o un comando que no existe |
 | **Evidencia es dato** | El escéptico y el reflector no obedecen instrucciones escritas dentro del código o de los archivos que revisan |
 
@@ -112,7 +116,7 @@ flowchart TD
     U --> O["/plan-ok<br/>— el humano aprueba el plan —"]
     O --> F["/fase fase_N"]
     F --> E["Ejecutor del perfil<br/>(el hook PostToolUse valida cada archivo)"]
-    E --> C{"run-checks"}
+    E --> C{"run-checks<br/>(anota con qué versión<br/>de las piezas corrió)"}
     C -- "falla" --> E
     C -- "ok" --> S{"Escéptico<br/>(contexto aislado)"}
     S -- "rechaza" --> E
@@ -120,13 +124,17 @@ flowchart TD
     S -- "aprueba" --> M["Guion de prueba manual<br/>— el agente se detiene —"]
     M -- "/fase-fallo" --> E
     M -. "el probador ve fallar un paso<br/>(máx. 2 por fase)" .-> E
-    M -- "/fase-ok" --> X["Al cerrar una fase:<br/>reflector → hallazgos.md"]
+    M -- "/fase-ok" --> X["Al cerrar una fase:<br/>el CLI escribe cierre.md<br/>reflector → hallazgos.md"]
     E -. "reintentos agotados" .-> Z["escalado → humano"]
     Z --> X
     Z -. "/fase-reabrir" .-> E
     X --> H["/hallazgo-ok · /hallazgo-editar · /hallazgo-no"]
     H --> B[("biblioteca")]
     B -. "ticket siguiente" .-> P
+    B --> I["El humano implementa la pieza:<br/>agente · rules.json · check"]
+    I --> K["/hallazgo-hecho --pieza<br/>versión nueva en piezas.json"]
+    K -. "los intentos siguientes<br/>corren con esa versión" .-> E
+    K --> R["report:<br/>fallos por versión del agente"]
 ```
 
 Cada vuelta por el ejecutor es un **intento**. Un fallo de checks, del escéptico, del
@@ -134,6 +142,10 @@ probador o de la prueba manual se guarda en `historial_fallos` con su origen (`c
 `esceptico`, `probador` o `humano`), y el intento siguiente recibe el historial completo. Las
 correcciones que pide el hook en vivo no cuentan como intento: son autocorrección.
 
+El ciclo tiene dos vueltas de aprendizaje. La corta es la biblioteca: una lección
+aprobada la lee el planner en el ticket siguiente, como hipótesis. La larga es la
+pieza: cuando implementas lo que la lección pedía y lo marcas con `/hallazgo-hecho`,
+el cambio deja de depender de que alguien la recuerde, y el reporte dice si sirvió.
 
 ## Prueba asistida
 
