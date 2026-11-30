@@ -71,13 +71,15 @@ se indica, se usa el proyecto del directorio actual.
 | `record-hallazgos --archivo [--ticket --fase]` | Registra la propuesta del reflector. Solo sobre una fase `aprobada` o `escalado`; con `--ticket --fase`, sobre una fase ya cerrada |
 | `resolver-hallazgo --id <hN\|TICKET/fase_N/hN> --decision ok\|no\|editar [--texto] [--motivo] [--nueva \| --reincide <ref>]` | Resuelve un hallazgo y lo escribe en la biblioteca. `--nueva` ignora el `reincide` del reflector; `--reincide` fija la lección a la que reincide. Solo valen con `ok` o `editar`, y no juntos. Una reincidencia aprobada no crea entrada: agrega una línea `falló` a la original |
 | `hallazgo --texto [--dimension] [--componente] [--ticket --fase]` | Hallazgo humano, en la fase activa; entre tickets, en la fase de `--ticket --fase` (que debe haberse abierto) |
-| `hallazgo-hecho --id <TICKET/fase_N/hN> --nota` | Marca una lección aprobada como implementada (`- **implementada**: <fecha> · <nota>`). Solo acepta la referencia completa; si ya estaba marcada, reemplaza la marca e imprime la anterior |
+| `hallazgo-hecho --id <TICKET/fase_N/hN> --nota [--pieza <ruta>]...` | Marca una lección aprobada como implementada (`- **implementada**: <fecha> · <nota>`). Solo acepta la referencia completa; si ya estaba marcada, reemplaza la marca e imprime la anterior. Con `--pieza` registra además la versión nueva de cada archivo cambiado, con la lección como motivo, y la suma a la nota (`· <ruta> vN`). Una `--pieza` que no es un archivo del proyecto rechaza todo, sin marcar la lección |
+| `registrar-pieza --pieza <ruta> --nota [--leccion <TICKET/fase_N/hN>]` | Registra en `.claude/piezas.json` el estado actual de una pieza (agente, `rules.json`, check) como versión nueva. Si el archivo no cambió desde la última versión no sube el número. Para cambios que no vienen de una lección; los que sí, van con `hallazgo-hecho --pieza` |
+| `cierre [--ticket --fase]` | Rearma `cierre.md` de la fase activa, o de la indicada, y lo imprime. Vale también para una fase sin cerrar, que sale marcada como tal |
 | `hallazgos-pendientes` | Lista los hallazgos sin resolver de todos los tickets; siempre sale con 0 |
 | `reconstruir-biblioteca` | Regenera `INDEX.md` desde las entradas |
 | `senales-biblioteca [--json]` | Solo lectura. Por lección: `usos` (planes de este clon que la anclan; un ancla a una lección fusionada cuenta para su destino), `ultimo_uso`, `rutas_ausentes` (rutas de la señal y la lección que no coinciden por sufijo con nada de `git ls-files`; `null` sin git), `fallas`, `implementada`; y `ultima_curacion` |
 | `record-curacion --archivo <propuesta>` | Valida la propuesta del curador y la guarda en `.harness/curacion.json` (+ `curacion.md`). Rechaza refs fuera de `entradas/` (diciendo adónde fueron si se retiraron), una ref en dos acciones y fusiones que mezclan implementadas con no implementadas. Reemplaza las acciones `propuesto` anteriores, conserva las resueltas; los ids `cN` nunca se reutilizan. No exige ticket |
 | `resolver-curacion --id <cN> --decision ok\|no\|editar [--texto] [--senal] [--quitar <ref>]... [--motivo]` | Aplica, corrige y aplica, o rechaza una acción. `no` exige `--motivo` y lo agrega a `biblioteca/curacion-rechazada.md`. `editar`: en una fusión `--texto`, `--senal` y `--quitar` (no el destino, y deben quedar 2 refs); en una retirada, `--motivo`. Falla sin escribir si una ref ya no está en `entradas/` o la ancla el plan del ticket de `current.json` mientras alguna de sus fases no esté aprobada |
-| `report [--json]` | Reporte de solo lectura del proyecto: lecciones, hallazgos y fases. Sin `.harness/` ni biblioteca sale con 0 y cada sección dice que no hay datos. Cómo leerlo: [Cómo leer el reporte](../README.md#cómo-leer-el-reporte) |
+| `report [--json]` | Reporte de solo lectura del proyecto: lecciones, hallazgos, fases y piezas. Sin `.harness/` ni biblioteca sale con 0 y cada sección dice que no hay datos. Cómo leerlo: [Cómo leer el reporte](../README.md#cómo-leer-el-reporte) |
 
 ## Estado en disco y contratos
 
@@ -93,9 +95,11 @@ se indica, se usa el proyecto del directorio actual.
         ├── base.json                  commit de apertura y lo que ya estaba sin commitear
         ├── base_sucios/               copia de esos archivos, tal como estaban al abrir
         ├── hallazgos.json / .md       propuestas del reflector y decisiones
+        ├── cierre.md                  hoja derivada: encontrado, corregido, aprendido, piezas
         └── intento_1/
             ├── resultado.md           lo que hizo el ejecutor, con evidencia
             ├── checks.json            hechos de los scripts
+            ├── piezas.json            con qué versión del agente, reglas y checks corrió
             ├── cambio.diff            el diff de la fase, escrito por run-checks
             ├── prueba_manual.md       guion de clics
             ├── prueba_pasos.json      los mismos pasos, con su quien, para el probador
@@ -249,7 +253,7 @@ lleva líneas que escribe solo el CLI (`harness/hooks/lib/biblioteca.py`):
 | Línea | Quién la escribe | Significado |
 |---|---|---|
 | `- **aprobada**: <fecha>` | `resolver-hallazgo` y `hallazgo`, al crear la entrada | Cuándo se aprobó. Las entradas anteriores a esta versión no la tienen y siguen siendo válidas |
-| `- **implementada**: <fecha> · <nota>` | `hallazgo-hecho` | La pieza que pedía la lección ya existe. Una sola línea: marcar de nuevo la reemplaza |
+| `- **implementada**: <fecha> · <nota>[ · <ruta> vN]...` | `hallazgo-hecho` | La pieza que pedía la lección ya existe. Una sola línea: marcar de nuevo la reemplaza. Con `--pieza`, la nota termina con la versión que quedó registrada de cada archivo |
 | `- **falló**: <fecha> · <ref nueva> · implementada\|sin pieza — <lección>` | `resolver-hallazgo` al aprobar una reincidencia | La lección volvió a fallar. Guarda su estado **en ese momento**, así "falló estando implementada" no depende de fechas ni del estado de hoy. Puede haber varias |
 | `- **fusionada**: <fecha> · <ref absorbida>[ · implementada <fecha> · <nota>]` | `resolver-curacion`, en el destino de una fusión | Esa lección se fusionó en esta. Una por absorbida; las señales siguen esta línea para contar los usos |
 | `- **lección reemplazada**: <fecha> · <lección>` | `resolver-curacion`, en el destino de una fusión que ya tenía `lección original` | La lección que la fusión reemplaza, para no perder la que el humano aprobó antes (por otra fusión o al editar) |
@@ -258,6 +262,54 @@ lleva líneas que escribe solo el CLI (`harness/hooks/lib/biblioteca.py`):
 Las líneas que el código no conoce (agregadas a mano, o con CRLF tras un checkout de
 git) se conservan intactas. `INDEX.md` marca cada lección con `(implementada <fecha>)` y
 `(falló N×)`, solo con las marcas que tenga; el planner y el reflector lo leen.
+
+### Versión de las piezas
+
+Una lección se implementa cambiando una pieza del perfil: el agente ejecutor
+(`.claude/agents/<agente>.md`), `rules.json` o un check. Para saber si el cambio
+sirvió hay que poder decir con qué versión corrió cada intento
+(`harness/hooks/lib/piezas.py`).
+
+- **El registro**, `<proyecto>/.claude/piezas.json`, se versiona con el proyecto.
+  Por cada pieza guarda la lista de sus versiones:
+
+  ```json
+  { "piezas": { ".claude/agents/agent-api.md": { "cambios": [
+      { "version": 2, "fecha": "02-12-2026", "huella": "9f2c41d07a1b",
+        "nota": "todo listado paginado lleva X-Total-Count",
+        "lecciones": ["ISR-300/fase_1/h1"] } ] } } }
+  ```
+
+  Lo escriben `hallazgo-hecho --pieza` y `registrar-pieza`. La `huella` son los
+  primeros 12 caracteres del sha256 del archivo, igual con LF que con CRLF.
+- **La foto**, `intento_N/piezas.json`, la escribe `run-checks`: el agente de
+  `agente_ejecutor`, `rules.json` y cada check de `.claude/checks/`, cada uno con su
+  `version`, su `huella` y `registrada` (si el archivo sigue igual que en esa versión).
+
+Una pieza se lee como `vN`, como `vN + cambios sin registrar` si el archivo cambió
+desde la última versión, o como `sin versión` si nunca se registró. La versión no
+vive dentro del archivo: un agente carga su `.md` entero y un historial ahí gastaría
+su contexto. `.claude/piezas.json` no cuenta como cambio de la fase: está fuera de la
+huella, igual que `.claude/biblioteca/`.
+
+### Cierre de fase
+
+`cierre.md` es una hoja derivada, como `INDEX.md`: el CLI la rearma desde el estado de
+la fase (`harness/hooks/lib/cierre.py`) y no es fuente de nada. Dice hechos, no una
+redacción:
+
+| Sección | De dónde sale |
+|---|---|
+| Encontrado | `historial_fallos`: por intento, quién lo atrapó (los checks con su id, el escéptico con su modelo, o el humano con el paso de la prueba manual) y la razón |
+| Corregido | La `huella_cambio` de un intento contra la del siguiente: archivos que cambiaron, nuevos y los que dejaron de ser parte del cambio. Enlaza el `resultado.md` del intento |
+| Aprendido | `hallazgos.json`: cada hallazgo con su estado y, si está aprobado, si su pieza ya está implementada |
+| Piezas | La foto de cada intento, y las versiones registradas por lecciones de esta fase |
+
+Se escribe cuando la fase queda `aprobada` o `escalado` (`run-checks`,
+`record-veredicto` y `record-manual` dicen dónde quedó), y se rearma con cada
+`record-hallazgos`, `resolver-hallazgo`, `hallazgo` y `hallazgo-hecho` de esa fase. Un
+archivo ausente o ilegible no lo detiene: esa parte sale sin datos. Si no se puede
+escribir, el comando avisa y termina igual, porque el estado ya quedó guardado.
 
 ### Estados de una fase
 

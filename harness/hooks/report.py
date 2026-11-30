@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import biblioteca, contracts, curacion, harness, senales  # noqa: E402
+from lib import biblioteca, contracts, curacion, harness, piezas, senales  # noqa: E402
 
 # Lo que puede salir al leer o interpretar un archivo a mano o de una versión vieja.
 _ERRORES_DE_LECTURA = (OSError, ValueError, KeyError, TypeError, AttributeError)
@@ -148,6 +148,46 @@ def _esceptico_por_modelo(project_root: Path) -> dict[str, dict]:
     return dict(sorted(datos.items()))
 
 
+def _piezas(project_root: Path) -> dict:
+    """Las piezas registradas, tal como están hoy, y cómo le fue a cada versión del
+    agente ejecutor: intentos que corrió y fallos de esos intentos, por origen.
+
+    La versión de cada intento sale de su foto (`intento_N/piezas.json`); los
+    intentos anteriores a la foto no cuentan. Una foto ilegible se salta."""
+    registro = piezas.leer_tolerante(project_root)
+    actuales = []
+    for relativa in sorted(registro["piezas"]):
+        estado = piezas.estado(project_root, relativa, registro)
+        actuales.append({"ruta": relativa, "version": estado["version"],
+                         "registrada": estado["registrada"],
+                         "existe": estado["huella"] is not None,
+                         "etiqueta": piezas.etiqueta(estado)})
+
+    por_version: dict[str, dict] = {}
+    try:
+        fotos = sorted(harness.tickets_dir(project_root).glob(
+            f"*/fase_*/intento_*/{piezas.ARCHIVO}"))
+    except OSError:
+        fotos = []
+    for ruta in fotos:
+        try:
+            agente = harness.read_json(ruta).get("agente")
+            numero = int(ruta.parent.name.split("_", 1)[1])
+            if not isinstance(agente, dict):
+                continue
+            clave = f"{agente.get('nombre', '?')} {piezas.etiqueta(agente)}"
+            fila = por_version.setdefault(clave, {"intentos": 0, "fallos": {}})
+            fila["intentos"] += 1
+            estado = harness.read_json(ruta.parent.parent / "fase_state.json")
+            for fallo in estado.get("historial_fallos") or []:
+                if fallo.get("intento") == numero:
+                    origen = str(fallo.get("origen"))
+                    fila["fallos"][origen] = fila["fallos"].get(origen, 0) + 1
+        except _ERRORES_DE_LECTURA:
+            continue
+    return {"actuales": actuales, "por_version_del_agente": dict(sorted(por_version.items()))}
+
+
 def _curacion(project_root: Path, ilegibles: list[str]) -> dict:
     datos = senales.senales(project_root)
     try:
@@ -270,6 +310,7 @@ def agregar(project_root: Path) -> dict:
         },
         "curacion": curacion_datos,
         "esceptico": _esceptico_por_modelo(project_root),
+        "piezas": _piezas(project_root),
         "ilegibles": sorted(ilegibles),
     }
 
@@ -383,6 +424,28 @@ def _seccion_fases(datos: dict) -> list[str]:
     return lineas
 
 
+def _seccion_piezas(datos: dict) -> list[str]:
+    p = datos["piezas"]
+    if not (p["actuales"] or p["por_version_del_agente"]):
+        return [_SIN_DATOS]
+    lineas = []
+    if p["actuales"]:
+        lineas.append("  Registradas:")
+        for pieza in p["actuales"]:
+            estado = pieza["etiqueta"] if pieza["existe"] else (
+                f"v{pieza['version']}, el archivo ya no existe")
+            lineas.append(f"    {pieza['ruta']}: {estado}")
+    if p["por_version_del_agente"]:
+        lineas.append("  Por versión del agente ejecutor:")
+        for clave, fila in p["por_version_del_agente"].items():
+            fallos = ", ".join(f"{k} {_veces(v)}" for k, v in sorted(fila["fallos"].items()))
+            lineas.append(f"    {clave}: {fila['intentos']} intento(s) — "
+                          f"{'fallos: ' + fallos if fallos else 'sin fallos'}")
+        lineas.append("  Compara los fallos de una versión con los de la siguiente: es lo "
+                      "que dice si el cambio sirvió.")
+    return lineas
+
+
 def render(datos: dict) -> str:
     """El reporte como texto plano."""
     secciones = [
@@ -393,6 +456,7 @@ def render(datos: dict) -> str:
         ("Escéptico por modelo", _seccion_esceptico(datos)),
         ("Hallazgos", _seccion_hallazgos(datos)),
         ("Fases", _seccion_fases(datos)),
+        ("Piezas", _seccion_piezas(datos)),
     ]
     if datos["ilegibles"]:
         secciones.append(("Archivos que no se pudieron leer",

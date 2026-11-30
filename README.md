@@ -229,6 +229,46 @@ Dos marcas cuentan qué pasa con una lección después de aprobarla:
   [los comandos](#los-comandos-de-hallazgos-uno-por-uno)). Rechazarlo funciona como siempre.
 - **Implementada.** Cuando construyes la pieza que pedía la lección, `/hallazgo-hecho`
   la marca. Desde entonces una nueva falla cuenta como "falló estando implementada".
+  Si le dices qué archivo cambiaste, registra además su versión nueva (ver
+  [Versión del agente y de las reglas](#versión-del-agente-y-de-las-reglas)).
+
+### El cierre de cada fase
+
+Cuando una fase queda aprobada o escala, el CLI escribe
+`.harness/tickets/<ticket>/<fase>/cierre.md`: una hoja con lo que pasó, sin tener que
+abrir cada archivo de estado.
+
+- **Encontrado:** cada fallo, en qué intento y quién lo atrapó: los checks (con su
+  id), el escéptico (con su modelo) o tú en la prueba manual (con el paso).
+- **Corregido:** qué archivos cambiaron entre un intento y el siguiente.
+- **Aprendido:** los hallazgos de la fase, su estado y si su pieza ya existe.
+- **Piezas:** con qué versión del agente y de las reglas corrió, y qué versiones
+  nuevas dejaron las lecciones de esta fase.
+
+La hoja se rearma sola cada vez que resuelves un hallazgo de la fase. No se edita: es
+derivada. Para verla o rearmarla a mano:
+
+```powershell
+python "$HOME\.claude\hooks\cli.py" cierre [--ticket ISR-110722 --fase fase_1]
+```
+
+### Versión del agente y de las reglas
+
+Una lección se implementa cambiando una pieza: el `.md` del agente, `rules.json` o un
+check. El harness lleva la cuenta de esas versiones para que puedas responder si el
+cambio sirvió.
+
+- Al implementar una lección, nombra el archivo que cambiaste:
+  `/hallazgo-hecho ISR-110722/fase_1/h2 "regla de cabecera" --pieza .claude/agents/agent-api.md`.
+  La pieza pasa a `v2` (o la que toque) y la lección queda anotada como su motivo.
+- Para un cambio que no viene de una lección:
+  `python "$HOME\.claude\hooks\cli.py" registrar-pieza --pieza .claude/rules.json --nota "qué cambió"`.
+- Cada intento guarda con qué versión corrió. Si editas una pieza y no la registras
+  no se pierde nada: sale como `v2 + cambios sin registrar`.
+
+El registro vive en `.claude/piezas.json`; haz commit de él junto con la pieza. El
+[reporte](#cómo-leer-el-reporte) cruza las versiones con los fallos. Detalle en
+[docs/tecnico.md](docs/tecnico.md#versión-de-las-piezas).
 
 `INDEX.md` muestra las marcas junto a cada lección, por ejemplo
 `(implementada 02-11-2026) (falló 2×)`. El planner y el reflector lo leen: una lección
@@ -429,6 +469,10 @@ deuda.
   segunda línea dice la marca que reemplazó.
 - **Requisitos:** la referencia completa (un `h1` suelto no vale), una nota (di qué
   hiciste: un commit, un archivo) y una lección **aprobada**.
+- **Con `--pieza <ruta>`** (repetible): registra la versión nueva de ese archivo con la
+  lección como motivo, agrega `· <ruta> vN` a la nota e imprime
+  `Pieza registrada: <ruta> vN (huella …)`. Si la ruta no es un archivo del proyecto,
+  no marca nada.
 
 Para ver todo lo que queda por decidir, en todos los tickets:
 
@@ -506,6 +550,14 @@ de los fallos (`check`, `esceptico`, `humano`), las reglas más violadas y las f
 que el escéptico rechazó en dos o más intentos, con sus razones. Una fase rechazada
 varias veces por razones parecidas es candidata a un check determinista. Una regla muy
 violada puede estar mal escrita o no llegarle a quien la necesita.
+
+**Piezas.** Las piezas registradas y cómo están hoy (`v3`, o
+`v3 + cambios sin registrar` si alguien editó el archivo sin registrarlo), y por cada
+versión del agente ejecutor, cuántos intentos corrió y cuántos fallaron, por origen.
+Compara una versión con la siguiente: si cambiaste el agente por una lección y los
+fallos de ese origen no bajan, el cambio no sirvió y la lección pide una pieza más
+fuerte. Solo cuentan los intentos que guardaron su foto (los de `run-checks` desde
+esta versión).
 
 **Archivos que no se pudieron leer.** Solo aparece si hubo alguno: JSON inválido,
 bytes que no se pueden decodificar, un `hallazgos.json` fuera de contrato. El reporte
