@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Hook PostToolUse: valida el archivo recién tocado contra rules.json.
 
-Contrato de salida de Claude Code: exit 2 devuelve el stderr al modelo. En
-cualquier otro caso salimos con 0 y en silencio — los warning se reportan
+Cómo le llega la violación al modelo depende del anfitrión (lib/anfitrion.py). En
+Claude Code: exit 2 devuelve el stderr al modelo. En ZCode: exit 2 descarta ese
+texto, así que el motivo va por stdout como `additionalContext` y se sale con 0.
+En cualquier otro caso salimos con 0 y en silencio — los warning se reportan
 en checks.json, porque un aviso que el modelo no ve no sirve de nada.
 
 Antes de modificar este archivo, revisar docs/hook-payloads.md: los nombres
@@ -16,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import checks, harness  # noqa: E402
+from lib import anfitrion, checks, harness  # noqa: E402
 
 
 def _contexto_activo(raiz: Path) -> dict | None:
@@ -39,6 +41,21 @@ def _resolver_raiz(payload: dict, ruta_archivo: str) -> Path | None:
     if raiz is None and payload.get("cwd"):
         raiz = harness.find_project_root(payload["cwd"])
     return raiz
+
+
+def _reportar(lineas: list[str]) -> int:
+    """Le hace llegar la violación al modelo; cómo, según el anfitrión.
+
+    En ZCode el JSON de stdout se valida contra el esquema del anfitrión, y uno que no
+    lo pasa invalida el hook. Para esto sirve `additionalContext`, que es del contrato
+    (docs/hook-payloads.md).
+    """
+    texto = "\n".join(lineas) + "\n"
+    if anfitrion.violaciones_por_stderr():
+        sys.stderr.write(texto)
+        return 2
+    print(json.dumps({"additionalContext": texto.strip()}, ensure_ascii=False))
+    return 0
 
 
 def main() -> int:
@@ -82,8 +99,7 @@ def main() -> int:
         lineas.append(f"  - [{hallazgo['id']}] {hallazgo['detalle']}")
     lineas.append("Corrige esto ahora, antes de continuar. No cuenta como reintento "
                   "de la fase: es autocorrección.")
-    sys.stderr.write("\n".join(lineas) + "\n")
-    return 2
+    return _reportar(lineas)
 
 
 if __name__ == "__main__":

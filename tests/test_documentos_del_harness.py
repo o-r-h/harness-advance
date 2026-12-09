@@ -393,3 +393,28 @@ class TestEscepticoConOtroModelo(unittest.TestCase):
         self.assertIn("modelo-esceptico --ejecutor", texto)
         self.assertIn("--modelo-esceptico", texto)
         self.assertIn("parámetro `model`", texto)
+
+    def test_ticket_loop_sirve_al_anfitrion_sin_parametro_model(self):
+        # ZCode toma el modelo del escéptico de su definición: la skill lo dice.
+        texto = leer_skill("ticket-loop")
+        self.assertIn("sin pasarle `model`", texto)
+        self.assertIn("--modelo-esceptico <modelo del escéptico>", texto)
+
+    def test_ticket_loop_avisa_de_los_subagentes_en_segundo_plano(self):
+        texto = leer_skill("ticket-loop")
+        self.assertIn("en segundo plano", texto)
+        self.assertIn("no termines tu turno", texto)
+
+
+class TestLosComandosNoNombranUnSoloDespliegue(unittest.TestCase):
+    """El harness se despliega con deploy.py o con deploy.ps1, y en más de un anfitrión."""
+
+    def test_el_doctor_nombra_la_carpeta_y_no_el_script_de_powershell(self):
+        texto = leer("harness", "commands", "harness-doctor.md")
+        self.assertNotIn("deploy.ps1", texto)
+        self.assertIn("--fuente", texto)
+
+    def test_el_setup_no_fija_la_carpeta_de_agentes_del_proyecto(self):
+        texto = leer("harness", "commands", "harness-setup.md")
+        self.assertNotIn("<proyecto>/.claude/agents/probador.md", texto)
+        self.assertIn("Vale desde la próxima sesión", texto)

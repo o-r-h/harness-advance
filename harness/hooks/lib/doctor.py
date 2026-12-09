@@ -14,7 +14,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import contracts, gitdiff, harness, prueba_asistida, state
+from . import anfitrion, contracts, gitdiff, harness, prueba_asistida, state
 
 OK, AVISO, FALLA = "ok", "aviso", "falla"
 Linea = tuple[str, str, str]
@@ -25,8 +25,11 @@ PIEZAS = ("hooks/cli.py", "hooks/check_rules.py", "hooks/gate_phase.py",
           "agents/probador.md", "skills/ticket-loop/SKILL.md",
           "skills/task-planner/SKILL.md", "commands/fase.md", "commands/ticket-abrir.md")
 CARPETAS = ("hooks", "agents", "skills", "commands")
-NO_SE_DESPLIEGA = ("probe_hook.py",)
-DESPLIEGA = "vuelve a correr deploy.ps1 desde la carpeta del harness"
+# Lo mismo que deja fuera deploy.py (NO_SE_INSTALA): no puede faltar en lo instalado.
+# Un .DS_Store de Finder en la fuente no es una pieza.
+NO_SE_DESPLIEGA = ("probe_hook.py", ".DS_Store")
+DESPLIEGA = ("vuelve a correr el despliegue del harness (deploy.py; con Claude Code en "
+             "Windows, deploy.ps1)")
 
 
 def raiz_global() -> Path:
@@ -55,7 +58,35 @@ def _instalacion(raiz: Path) -> list[Linea]:
     return [(OK, f"las piezas del harness están en {raiz}", "")]
 
 
-def _hooks(settings: Path) -> list[Linea]:
+def _nuestros(entradas, patron: re.Pattern, con_procesos: bool) -> list[tuple[str | None, str | None]]:
+    """(script, intérprete) de cada hook del harness registrado en un evento.
+
+    El script es el argumento que nombra `hooks/<archivo>`; sin comillas no se puede
+    saber cuál es y va None. El intérprete solo existe en las entradas de tipo `process`
+    de ZCode, donde va aparte del script. Los hooks ajenos no se miran.
+    """
+    hallados: list[tuple[str | None, str | None]] = []
+    for entrada in entradas or []:
+        if not isinstance(entrada, dict):
+            continue
+        for hook in entrada.get("hooks") or []:
+            if not isinstance(hook, dict):
+                continue
+            comando = hook.get("command")
+            if con_procesos and hook.get("type") == "process":
+                script = next((a for a in hook.get("args") or []
+                               if isinstance(a, str) and patron.search(a)), None)
+                if script:
+                    hallados.append((script, comando if isinstance(comando, str) else None))
+            elif isinstance(comando, str) and patron.search(comando):
+                entre_comillas = re.search(r'"([^"]+)"', comando)
+                hallados.append((entre_comillas.group(1) if entre_comillas else None, None))
+    return hallados
+
+
+def _hooks(settings: Path, anfitrion_: str | None = None) -> list[Linea]:
+    """Si los dos hooks del harness están registrados donde este anfitrión los lee."""
+    en_zcode = anfitrion_ == anfitrion.ZCODE
     if not settings.is_file():
         return [(AVISO, f"no hay {settings}: no se puede ver si los hooks están registrados",
                  "si el harness está desplegado, " + DESPLIEGA)]
@@ -64,38 +95,71 @@ def _hooks(settings: Path) -> list[Linea]:
     except (OSError, ValueError) as error:
         return [(FALLA, f"{settings} no es JSON válido ({error})",
                  "corrígelo a mano o restaura el respaldo que deja el deploy")]
-    registrados = datos.get("hooks") if isinstance(datos, dict) else None
+    bloque = datos.get("hooks") if isinstance(datos, dict) else None
+    if en_zcode:
+        # ZCode trae los hooks apagados: registrados sin `enabled` no corre ninguno.
+        if not isinstance(bloque, dict) or bloque.get("enabled") is not True:
+            return [(FALLA, f"los hooks están desactivados en {settings}: hace falta "
+                             f"\"enabled\": true dentro de \"hooks\"", DESPLIEGA)]
+        bloque = bloque.get("events")
     lineas: list[Linea] = []
     for evento, archivo in HOOKS:
         patron = re.compile(r"""hooks[/\\]""" + re.escape(archivo) + r"""(?=$|[\s"'])""")
-        comandos = [h.get("command") for entrada in (registrados or {}).get(evento) or []
-                    if isinstance(entrada, dict)
-                    for h in entrada.get("hooks") or []
-                    if isinstance(h, dict) and isinstance(h.get("command"), str)
-                    and patron.search(h["command"])]
-        if not comandos:
+        propios = _nuestros(bloque.get(evento) if isinstance(bloque, dict) else None,
+                            patron, en_zcode)
+        if not propios:
             lineas.append((FALLA, f"el hook {evento} ({archivo}) no está registrado en "
                                   f"{settings}", DESPLIEGA))
             continue
-        ruta = re.search(r'"([^"]+)"', comandos[0])
-        if ruta and not Path(ruta.group(1)).is_file():
-            lineas.append((FALLA, f"el hook {evento} apunta a {ruta.group(1)}, que no existe",
+        script, interprete = propios[0]
+        if interprete is not None and not shutil.which(interprete):
+            lineas.append((FALLA, f"el hook {evento} usa el intérprete {interprete}, que no "
+                                  f"existe", DESPLIEGA))
+        elif script and not Path(os.path.expandvars(script)).is_file():
+            lineas.append((FALLA, f"el hook {evento} apunta a {script}, que no existe",
                            DESPLIEGA))
         else:
             lineas.append((OK, f"hook {evento} registrado ({archivo})", ""))
     return lineas
 
 
-def _sha(archivo: Path) -> str:
+def _sha_bytes(datos: bytes) -> str:
     # Sin distinguir finales de línea: git puede convertirlos al clonar.
-    return hashlib.sha256(archivo.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    return hashlib.sha256(datos.replace(b"\r\n", b"\n")).hexdigest()
 
 
-def _contra_la_fuente(raiz: Path, fuente: Path) -> list[Linea]:
+def _sha(archivo: Path) -> str:
+    return _sha_bytes(archivo.read_bytes())
+
+
+def _esperado(relativo: Path, fuente: Path, instalado: Path, anfitrion_: str) -> bytes:
+    """Con qué comparar lo instalado: en ZCode, con la fuente tal como se instala allí.
+
+    Los agentes llevan otro frontmatter y los prompts otra ruta del CLI; el modelo que
+    fijó el despliegue no se puede saber mirando la fuente, así que se toma del instalado.
+    """
+    datos = fuente.read_bytes()
+    if anfitrion_ != anfitrion.ZCODE or fuente.suffix != ".md":
+        return datos
+    texto = datos.decode("utf-8").replace("\r\n", "\n")
+    try:
+        if relativo.parts[0] == "agents":
+            actual = instalado.read_text(encoding="utf-8") if instalado.is_file() else ""
+            texto = anfitrion.adaptar_agente(texto, modelo=anfitrion.modelo_fijado(actual))
+        else:
+            texto = anfitrion.adaptar_texto(texto, anfitrion.ZCODE,
+                                            anfitrion.interprete_para_textos())
+    except (ValueError, UnicodeDecodeError):
+        return datos
+    return texto.encode("utf-8")
+
+
+def _contra_la_fuente(raiz: Path, fuente: Path, anfitrion_: str | None = None) -> list[Linea]:
+    anfitrion_ = anfitrion_ or anfitrion.actual()
     origen = fuente / "harness"
     if not origen.is_dir():
         return [(FALLA, f"{fuente} no es la carpeta del harness (no tiene harness/)",
-                 "pasa en --fuente la carpeta donde está deploy.ps1")]
+                 "pasa en --fuente la carpeta del harness (la que tiene deploy.py)")]
     if origen.resolve() == raiz.resolve():
         return [(OK, "se está corriendo desde la fuente: no hay copia que comparar", "")]
     distintos = []
@@ -108,7 +172,8 @@ def _contra_la_fuente(raiz: Path, fuente: Path) -> list[Linea]:
             instalado = raiz / relativo
             if not instalado.is_file():
                 distintos.append(f"{relativo.as_posix()} (falta)")
-            elif _sha(instalado) != _sha(archivo):
+            elif _sha(instalado) != _sha_bytes(_esperado(relativo, archivo, instalado,
+                                                          anfitrion_)):
                 distintos.append(f"{relativo.as_posix()} (distinto)")
     if not distintos:
         return [(OK, f"lo instalado es igual a la fuente ({fuente})", "")]
@@ -123,7 +188,8 @@ def _proyecto(inicio: Path) -> list[Linea]:
     if raiz is None:
         return [(AVISO, f"{inicio} no está dentro de un proyecto con perfil "
                         f"(.claude/{harness.PROFILE_MARKER})",
-                 "corre deploy.ps1 -Proyecto <ruta>, o pasa --project")]
+                 "despliega el perfil en el proyecto (deploy.py -Proyecto <ruta>), o pasa "
+                 "--project")]
     lineas: list[Linea] = [(OK, f"proyecto: {raiz}", "")]
     try:
         reglas = harness.load_rules(raiz)
@@ -218,12 +284,38 @@ def _fase_actual(raiz: Path) -> list[Linea]:
                  f"{estado['intento_actual']}/{estado['max_reintentos']}", "")]
 
 
+def _esceptico() -> list[Linea]:
+    """En ZCode el modelo del escéptico sale de su definición: allí se mira si juzga aparte."""
+    modelo = anfitrion.modelo_del_esceptico_instalado()
+    if modelo and not anfitrion.hereda_en_zcode(modelo):
+        return [(OK, f"el escéptico juzga con {modelo} (fijo en su definición)", "")]
+    return [(AVISO, "el escéptico hereda el modelo de la sesión: puede juzgar con el mismo "
+                    "modelo que ejecutó",
+             "vuelve a desplegar con -ModeloEsceptico <proveedor/modelo>")]
+
+
+def _agentes_del_perfil(proyecto: Path) -> list[Linea]:
+    pendientes = anfitrion.desactualizados(proyecto)
+    if not pendientes:
+        return []
+    return [(AVISO, f"agentes del perfil que ZCode no carga o que no siguen a "
+                    f"{anfitrion.AGENTES_DEL_PROYECTO[anfitrion.CLAUDE]}: {', '.join(pendientes)}",
+             "vuelve a desplegar, o abre un ticket: open-ticket los regenera")]
+
+
 def revisar(inicio: Path, settings: Path | None = None,
             fuente: Path | None = None) -> list[Linea]:
+    anfitrion_ = anfitrion.actual()
     raiz = raiz_global()
-    lineas = _entorno() + _instalacion(raiz) + _hooks(settings or raiz / "settings.json")
+    lineas = _entorno() + _instalacion(raiz) + _hooks(
+        settings or anfitrion.archivo_de_hooks_en(raiz, anfitrion_), anfitrion_)
     if fuente is not None:
-        lineas += _contra_la_fuente(raiz, Path(fuente))
+        lineas += _contra_la_fuente(raiz, Path(fuente), anfitrion_)
+    if anfitrion_ == anfitrion.ZCODE:
+        lineas += _esceptico()
+        proyecto = harness.find_project_root(Path(inicio))
+        if proyecto is not None:
+            lineas += _agentes_del_perfil(proyecto)
     return lineas + _proyecto(Path(inicio))
 
 

@@ -94,7 +94,9 @@ entero antes de actuar** cuando llegues a esa situación; no las apliques de mem
    contexto aislado**. Dale el diff, el `criterio_exito`, los `anclajes`, las `citas`
    y la ruta de `ticket.md`, `checks.json` y el `historial_fallos`. **No le pases tu
    conversación con el ejecutor** — un verificador que leyó el razonamiento ya está
-   contaminado.
+   contaminado. Si tu anfitrión corre los subagentes en segundo plano (ZCode),
+   **no termines tu turno mientras el escéptico trabaja**: espera su resultado, que te
+   llega como aviso.
 
    **El diff no lo armas tú:** `run-checks` lo escribe en `intento_N/cambio.diff`
    (la línea `Diff de la fase:`), medido igual que la huella. Pásale esa ruta al
@@ -106,8 +108,14 @@ entero antes de actuar** cuando llegues a esa situación; no las apliques de mem
    `model:` de su `.md`) o, si no hay, tú (tu modelo está en tu contexto). Si el `.md`
    dice `model: inherit` o no tiene `model:`, el agente corre con tu modelo: pasa el tuyo. Pregunta
    cuál toca: `CLI modelo-esceptico --ejecutor <modelo del ejecutor, o desconocido>`.
-   Invoca al subagente con ese valor en el parámetro `model`, y regístralo:
-   `CLI record-veredicto --archivo <ruta> --modelo-esceptico <ese mismo valor>`.
+   Después, según tu anfitrión:
+   - **Si la invocación admite el parámetro `model`** (Claude Code): invoca al subagente
+     `skeptic` con ese valor en `model`, y regístralo:
+     `CLI record-veredicto --archivo <ruta> --modelo-esceptico <ese mismo valor>`.
+   - **Si no lo admite** (ZCode): el `skeptic` juzga con el `model:` de su propia
+     definición. Invócalo sin pasarle `model`, y registra ese modelo, que
+     `modelo-esceptico` también te dice:
+     `CLI record-veredicto --archivo <ruta> --modelo-esceptico <modelo del escéptico>`.
    Si rechazó, el CLI ya incrementó el intento: mira la regla de parada y vuelve al
    paso 2. Si el CLI dice que **el código cambió después de `run-checks`**, nombra
    los archivos: el veredicto no vale para ese código. Vuelve al paso 4 y al

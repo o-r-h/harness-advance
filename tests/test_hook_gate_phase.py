@@ -9,13 +9,16 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 HOOK = RAIZ / "harness" / "hooks" / "gate_phase.py"
 sys.path.insert(0, str(RAIZ / "harness" / "hooks"))
-from lib import harness  # noqa: E402
+from lib import anfitrion, harness  # noqa: E402
+
+# Lo que el entorno del que corre la suite no debe decidir.
+HEREDADAS = ("HARNESS_STOP", anfitrion.VARIABLE)
 
 
 def lanzar(payload: dict, env: dict | None = None) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload),
                           capture_output=True, text=True, encoding="utf-8",
-                          env={**{k: v for k, v in os.environ.items() if k != "HARNESS_STOP"},
+                          env={**{k: v for k, v in os.environ.items() if k not in HEREDADAS},
                               **(env or {})})
 
 
@@ -145,6 +148,32 @@ class TestHookStop(unittest.TestCase):
         for tareas in ([], None, "subagent", [None, "x", 3], {"type": "subagent"}):
             with self.subTest(tareas=tareas):
                 self.assertEqual(lanzar(self.con_tareas(tareas)).returncode, 2)
+
+    # El Stop de ZCode, capturado el 08-12-2026 con un subagente en vuelo: sin
+    # background_tasks (docs/hook-payloads.md). El gate no puede eximir, así que avisa.
+    def test_en_zcode_el_bloqueo_avisa_de_los_subagentes_en_segundo_plano(self):
+        for estado in ("en_ejecucion", "en_verificacion", "en_correccion"):
+            with self.subTest(estado=estado):
+                self.con_estado(estado)
+                resultado = lanzar(self.payload(), env={anfitrion.VARIABLE: "zcode"})
+                self.assertEqual(resultado.returncode, 2)
+                self.assertIn("no lo vuelvas a lanzar", resultado.stderr)
+                self.assertIn("cuando te llegue su resultado", resultado.stderr)
+
+    def test_en_claude_code_el_bloqueo_no_habla_de_segundo_plano(self):
+        # Allá el hook ve los subagentes en vuelo y directamente no bloquea.
+        self.con_estado("en_verificacion")
+        resultado = lanzar(self.payload(), env={anfitrion.VARIABLE: "claude"})
+        self.assertEqual(resultado.returncode, 2)
+        self.assertNotIn("segundo plano", resultado.stderr)
+
+    def test_en_zcode_tampoco_bloquea_si_el_payload_trajera_el_subagente(self):
+        # El aviso no reemplaza la exención: si una versión futura de ZCode informa las
+        # tareas, vale lo mismo que en Claude Code.
+        self.con_estado("en_verificacion")
+        resultado = lanzar(self.con_tareas([self.SUBAGENTE]),
+                           env={anfitrion.VARIABLE: "zcode"})
+        self.assertEqual((resultado.returncode, resultado.stderr), (0, ""))
 
     def con_duena(self, sesion: str | None) -> None:
         datos = {"ticket_id": "ISR-110722", "fase_id": "fase_1"}

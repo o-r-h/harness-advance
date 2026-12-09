@@ -1,7 +1,7 @@
 # IA Harness — versión *harness advance*
 
 Harness de ingeniería para desarrollar con agentes de IA sobre proyectos reales.
-Corre de forma nativa en **Claude Code**, y su núcleo (CLI, contratos y
+Corre de forma nativa en **Claude Code** y en **ZCode**, y su núcleo (CLI, contratos y
 checks) es Python puro, así que también se puede usar con otros modelos (ver
 [Usarlo con otro modelo](docs/tecnico.md#usarlo-con-otro-modelo-que-no-sea-claude)).
 
@@ -137,9 +137,10 @@ falta, sin bloquear.
   Sin navegador ni base, todos los pasos quedan para ti.
 - **No instala nada ni pide credenciales.** Conectar el navegador o la base (su
   versión, su configuración, su login) es tuyo; el setup solo registra lo que ya hay.
-- **Las prohibidas son un bloqueo técnico**: el setup genera
-  `.claude/agents/probador.md` en el proyecto, con esas herramientas en
-  `disallowedTools`. Vale desde la próxima sesión, y volver a desplegar no lo quita.
+- **Las prohibidas son un bloqueo técnico**: el setup genera un `probador.md` en la
+  carpeta de agentes del proyecto (`.claude/agents/` en Claude Code, `.zcode/agents/`
+  en ZCode), con esas herramientas en `disallowedTools`. Vale desde la próxima sesión,
+  y volver a desplegar no lo quita.
 - Ningún perfil trae ese archivo, así que volver a desplegar no lo pisa.
 
 Un navegador que sirve: el MCP de Playwright (`@playwright/mcp`), con versión fija y
@@ -208,8 +209,8 @@ Cada hallazgo tiene:
 
 - **Versiónala con el proyecto**: haz commit de `.claude/biblioteca/` después de
   aprobar hallazgos, para que el equipo la reciba.
-- `deploy.ps1` nunca la pisa: copia el perfil sin borrar y ningún perfil trae
-  una carpeta `biblioteca/` (lo vigila un test).
+- El despliegue (`deploy.py` o `deploy.ps1`) nunca la pisa: copia el perfil sin borrar
+  y ningún perfil trae una carpeta `biblioteca/` (lo vigila un test).
 - Si `INDEX.md` queda en conflicto en un merge, corre
   `cli.py reconstruir-biblioteca`: el índice se genera de nuevo a partir de las entradas.
 - **Para el planner, una lección es una hipótesis**: si la usa, la ancla como
@@ -248,8 +249,12 @@ abrir cada archivo de estado.
 La hoja se rearma sola cada vez que resuelves un hallazgo de la fase. No se edita: es
 derivada. Para verla o rearmarla a mano:
 
-```powershell
-python "$HOME\.claude\hooks\cli.py" cierre [--ticket ISR-110722 --fase fase_1]
+> **El CLI en los ejemplos.** ZCode (macOS y Linux): `python3 "$HOME/.zcode/hooks/cli.py"`.
+> Claude Code en Windows: `python "$HOME\.claude\hooks\cli.py"`. Los bloques de abajo
+> muestran la forma de ZCode; en Windows cambia el intérprete y la ruta.
+
+```bash
+python3 "$HOME/.zcode/hooks/cli.py" cierre [--ticket ISR-110722 --fase fase_1]
 ```
 
 ### Versión del agente y de las reglas
@@ -262,7 +267,7 @@ cambio sirvió.
   `/hallazgo-hecho ISR-110722/fase_1/h2 "regla de cabecera" --pieza .claude/agents/agent-api.md`.
   La pieza pasa a `v2` (o la que toque) y la lección queda anotada como su motivo.
 - Para un cambio que no viene de una lección:
-  `python "$HOME\.claude\hooks\cli.py" registrar-pieza --pieza .claude/rules.json --nota "qué cambió"`.
+  `cli.py registrar-pieza --pieza .claude/rules.json --nota "qué cambió"`.
 - Cada intento guarda con qué versión corrió. Si editas una pieza y no la registras
   no se pierde nada: sale como `v2 + cambios sin registrar`.
 
@@ -308,29 +313,60 @@ ruta (un endpoint).
 
 ## Instalación y despliegue
 
-Requisitos: Windows con PowerShell 5.1, Python 3.12 (solo stdlib), Git y Claude Code.
+Requisitos: Python 3.12 (solo stdlib) y Git. El despliegue es `deploy.py` y corre en
+cualquier sistema; `deploy.ps1` sigue siendo el de siempre para Claude Code en Windows.
 
-1. **Desplegar** el harness genérico y el perfil del proyecto:
+| | Claude Code | ZCode |
+|---|---|---|
+| Se instala en | `~/.claude/` | `~/.zcode/` |
+| Hooks registrados en | `~/.claude/settings.json` | `~/.zcode/cli/config.json` |
+| Dónde está el CLI | `python "$HOME/.claude/hooks/cli.py"` | `python3 "$HOME/.zcode/hooks/cli.py"` en macOS y Linux (`python` en Windows) |
+| Modelo del escéptico | se pasa al invocarlo | se fija al desplegar, con `-ModeloEsceptico` |
+| Subagentes en segundo plano | el hook `Stop` los ve y no bloquea mientras corren | el hook `Stop` no los ve: bloquea una vez por turno mientras espera a uno |
+
+**`<proyecto>/.claude/` es lo mismo en los dos anfitriones.** El perfil (`rules.json`,
+`agents/`, `checks/`) y la biblioteca de lecciones viven ahí y se versionan con el
+proyecto. ZCode carga los agentes del proyecto desde otra carpeta: el despliegue le
+deja una copia adaptada en `<proyecto>/.zcode/agents/`. No la edites a mano, se
+regenera desde `.claude/agents/`, que es donde se edita un agente.
+
+1. **Desplegar** el harness genérico y el perfil del proyecto.
+
+   Claude Code en Windows:
 
    ```powershell
    .\deploy.ps1 -Proyecto "C:\ruta\al\proyecto" -Perfil <perfil>
    ```
 
-   Copia `harness/{hooks,agents,skills,commands}` a `~/.claude/` y
+   ZCode, en macOS o Linux (sin `-Proyecto` instala solo el harness):
+
+   ```bash
+   python3 deploy.py -Anfitrion zcode -ModeloEsceptico <cuenta/modelo>
+   python3 deploy.py -Anfitrion zcode -Proyecto ~/proyectos/mi-api -Perfil <perfil> \
+     -ModeloEjecutor <cuenta/modelo> -ModeloEsceptico <cuenta/otro-modelo>
+   ```
+
+   `-ModeloEjecutor` es el modelo del agente ejecutor del perfil y `-ModeloEsceptico`
+   el que juzga. Que no sea el mismo: quien juzga no debe compartir los puntos ciegos
+   de quien hizo el trabajo.
+
+   Copia `harness/{hooks,agents,skills,commands}` a `~/.claude/` o a `~/.zcode/`, y
    `profiles/<perfil>/` a `<proyecto>/.claude/`. También agrega `.harness/` al
-   `.gitignore` del proyecto.
+   `.gitignore` del proyecto. Para ZCode además reescribe en los comandos y las skills
+   la ruta del CLI y adapta los agentes (nombres de herramienta y modelo).
 
-   Además registra los dos hooks (`check_rules.py` y `gate_phase.py`) en
-   `~/.claude/settings.json` y dice qué hizo con cada uno. Solo agrega lo que falta: no
+   Además registra los dos hooks (`check_rules.py` y `gate_phase.py`) en la
+   configuración del anfitrión y dice qué hizo con cada uno. Solo agrega lo que falta: no
    toca tus otros hooks ni el resto del archivo, y si lo modifica deja antes un respaldo
-   `settings.json.bak-dd-mm-aaaa-HHMMSS`. Si `settings.json` no es un JSON válido, no lo
-   toca y el despliegue falla.
+   (`settings.json.bak-dd-mm-aaaa-HHMMSS`; en ZCode, `config.json.bak-…`). Si el archivo
+   no es un JSON válido, no lo toca y el despliegue falla. En ZCode deja además
+   `hooks.enabled` en `true`: los hooks vienen apagados de fábrica.
 
-   Con `-SinHooks` no toca `settings.json`: imprime el bloque con tus rutas para que lo
-   fusiones a mano dentro del objeto `hooks`.
+   Con `-SinHooks` no toca la configuración: imprime el bloque con tus rutas para que lo
+   fusiones a mano.
 
-2. **Abrir una sesión nueva** de Claude Code en el proyecto. Las sesiones que ya
-   estaban abiertas no cargan los agentes ni los comandos nuevos.
+2. **Abrir una sesión nueva** en el proyecto, en Claude Code o en ZCode. Las sesiones
+   que ya estaban abiertas no cargan los agentes, los comandos ni los hooks nuevos.
 
 Perfil incluido en este repo: `crud-api` (ejercicio de una API CRUD de notas,
 .NET 10 + EF Core + SQLite, con build y pruebas vía `dotnet_build`). Adoptar otro
@@ -365,7 +401,10 @@ estado quedó cada fase.
 
 Para emergencias, si el hook `Stop` te atrapa y no hay otra salida, ábrelo apagado:
 `$env:HARNESS_STOP="off"; claude`. Solo se lee al abrir la sesión, y apaga el hook
-por completo mientras dure.
+por completo mientras dure. En ZCode: `/fase-pausa`, que deja la fase sin bloquear, o
+`hooks.enabled` en `false` en `~/.zcode/cli/config.json` y una sesión nueva.
+(`HARNESS_STOP=off` no está verificado allí: abierto desde el Dock, la app puede no
+heredar el entorno de la terminal.)
 
 ### Los comandos de hallazgos, uno por uno
 
@@ -476,16 +515,16 @@ deuda.
 
 Para ver todo lo que queda por decidir, en todos los tickets:
 
-```powershell
-python "$HOME\.claude\hooks\cli.py" hallazgos-pendientes
+```bash
+python3 "$HOME/.zcode/hooks/cli.py" hallazgos-pendientes
 ```
 
 Después de aprobar o rechazar, haz commit de `.claude/biblioteca/` en el proyecto.
 
 ## Cómo leer el reporte
 
-```powershell
-python "$HOME\.claude\hooks\cli.py" report [--project <ruta>] [--json]
+```bash
+python3 "$HOME/.zcode/hooks/cli.py" report [--project <ruta>] [--json]
 ```
 
 Solo lee: no escribe nada en el proyecto. Mira `.harness/tickets/` y
@@ -531,9 +570,10 @@ fue la última curación y cuántas lecciones se retiraron. Si hay alguna señal
 pendiente, sugiere `/biblioteca-curar`. Son pistas: ver
 [Curar la biblioteca](#curar-la-biblioteca).
 
-**Escéptico por modelo.** El escéptico juzga con un modelo de Claude distinto al que
-hizo la fase (Sonnet por defecto; Opus si el ejecutor ya es Sonnet; el perfil puede
-fijarlo con `esceptico.modelo` en `rules.json`). Por cada modelo: cuántas fases juzgó,
+**Escéptico por modelo.** El escéptico juzga con un modelo distinto al que hizo la
+fase (en Claude Code, Sonnet por defecto u Opus si el ejecutor ya es Sonnet; en ZCode,
+el que se fijó al desplegar; el perfil puede fijarlo con `esceptico.modelo` en
+`rules.json`). Por cada modelo: cuántas fases juzgó,
 cuántas aprobó y rechazó, y cuántas **se le escaparon**: las aprobó y después la
 prueba manual falló. Esa última cifra dice si el modelo alcanza; si crece, fija uno más
 exigente para el proyecto. Los veredictos anteriores a esta versión salen como

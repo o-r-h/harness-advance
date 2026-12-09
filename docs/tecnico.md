@@ -7,6 +7,7 @@ el reporte), ve al [README](../README.md).
 ## Índice
 
 - [Arquitectura: tres planos](#arquitectura-tres-planos)
+- [Anfitriones: Claude Code y ZCode](#anfitriones-claude-code-y-zcode)
 - [Dónde va cada corrección](#dónde-va-cada-corrección)
 - [Referencia del CLI](#referencia-del-cli)
 - [Estado en disco y contratos](#estado-en-disco-y-contratos)
@@ -23,18 +24,103 @@ el reporte), ve al [README](../README.md).
 Separados por frecuencia de cambio:
 
 ```
-harness/                    → se despliega a ~/.claude/            (genérico, cambia raro)
-profiles/<proyecto>/        → se despliega a <proyecto>/.claude/   (todo lo del stack)
-<proyecto>/.harness/        → estado de ejecución por ticket       (crece con cada ticket)
-<proyecto>/.claude/biblioteca/ → lecciones aprobadas               (crece, se versiona)
+harness/                    → se despliega a ~/.claude/ o a ~/.zcode/    (genérico, cambia raro)
+profiles/<proyecto>/        → se despliega a <proyecto>/.claude/         (todo lo del stack)
+<proyecto>/.harness/        → estado de ejecución por ticket             (crece con cada ticket)
+<proyecto>/.claude/biblioteca/ → lecciones aprobadas                     (crece, se versiona)
 ```
 
 - **El harness genérico no conoce ningún stack.** Un test (`TestSeparacionDePlanos`)
   falla si `harness/` menciona términos como VB.NET, Web Forms o jQuery. Todo eso va
   al perfil.
-- **Los hooks se registran una sola vez, globalmente**, pero no hacen nada si el
-  proyecto no tiene `.claude/rules.json`. Adoptar un proyecto nuevo es crearle un perfil.
+- **Los hooks se registran una sola vez, globalmente** (`~/.claude/settings.json` o
+  `~/.zcode/cli/config.json`), pero no hacen nada si el proyecto no tiene
+  `.claude/rules.json`. Adoptar un proyecto nuevo es crearle un perfil.
 
+## Anfitriones: Claude Code y ZCode
+
+El harness corre en dos herramientas de agentes. Todo lo que cambia entre ellas vive
+en `harness/hooks/lib/anfitrion.py`: el resto del código no sabe en cuál corre, y lo
+que hace en Claude Code es lo que siempre hizo.
+
+| | Claude Code | ZCode |
+|---|---|---|
+| Se instala en | `~/.claude/` | `~/.zcode/` |
+| Hooks registrados en | `~/.claude/settings.json` | `~/.zcode/cli/config.json`, con `hooks.enabled: true` |
+| `PostToolUse` le hace llegar la violación al modelo | stderr y exit 2 | stdout `{"additionalContext": …}` y exit 0 |
+| `Stop` con un subagente en vuelo | No bloquea: el payload trae `background_tasks` | Bloquea una vez por turno: el payload no trae `background_tasks`, así que el bloqueo avisa que no se relance el subagente |
+| Agentes del proyecto | `<proyecto>/.claude/agents/` | copia generada en `<proyecto>/.zcode/agents/` |
+| Modelo del escéptico | se pasa al invocarlo | se fija en la definición del agente, al desplegar |
+| Herramientas de búsqueda | `Grep`, `Glob` | no existen: se busca con `Bash` |
+| La configuración de hooks | se recarga al guardar | se lee al abrir la sesión |
+
+**Qué anfitrión corre.** `anfitrion.actual()` mira primero `HARNESS_ANFITRION`, para
+que una prueba o un despliegue lo fijen sin instalar nada; si no, la carpeta donde
+está instalado el harness (bajo `~/.zcode` es ZCode); si no se puede saber (el repo
+fuente), Claude Code. Un valor de la variable que no es un anfitrión no cuenta.
+
+**El perfil no se mueve.** `<proyecto>/.claude/` es la fuente para los dos: `rules.json`,
+`agents/`, `checks/`, `prueba_asistida.json` y `biblioteca/`. ZCode carga los agentes
+del proyecto desde otra carpeta, así que recibe copias:
+
+- `.zcode/agents/<agente>.md` la genera `anfitrion.sincronizar_agentes` desde
+  `.claude/agents/<agente>.md`: el mismo cuerpo, con el frontmatter traducido
+  (`tools: Read, Grep, Glob` pasa a `tools: Read, Bash`), el modelo que fijó el
+  despliegue y una marca de generado. La corren `deploy.py` y `open-ticket`. Un
+  archivo de esa carpeta sin la marca es del humano y no se toca; una copia cuya fuente
+  ya no existe se quita. La fuente es la que se edita: una lección que cambia un agente
+  cambia `.claude/`.
+- El probador con las herramientas prohibidas va a la carpeta de agentes del anfitrión
+  (ver [Estado en disco y contratos](#estado-en-disco-y-contratos)).
+- Las copias quedan fuera de la huella de la fase: son piezas que ya están por su
+  fuente.
+
+**Los prompts tienen una sola fuente.** Comandos y skills escriben la invocación del
+CLI con un único literal, `python "$HOME/.claude/hooks/cli.py"`; al desplegar para
+ZCode se reemplaza por `python3 "$HOME/.zcode/hooks/cli.py"` (`python` en Windows).
+Un test vigila que no haya otra forma escrita, porque el reemplazo es exacto.
+
+**El modelo del escéptico.** En Claude Code se pasa al invocar al subagente y lo elige
+`modelo-esceptico`. ZCode no admite modelo en la invocación: juzga con el `model:` de
+la definición del `skeptic` instalado, que escribe el despliegue. Allí `sonnet`,
+`opus`, `haiku` o `inherit` significan "el de la sesión", así que al escéptico
+conviene fijarle uno concreto (`proveedor/modelo`, con el nivel de razonamiento
+opcional después de `$`). `modelo-esceptico` avisa si hereda o si juzga con la misma
+familia que el ejecutor.
+
+**Desplegar.** `deploy.py` corre en cualquier sistema y en los dos anfitriones
+(`-Anfitrion claude` o `zcode`). `deploy.ps1` sigue siendo el de Claude Code en Windows
+y no cambió: con `-Anfitrion claude`, `deploy.py` hace lo mismo.
+
+```bash
+# el harness genérico
+python3 deploy.py -Anfitrion zcode -ModeloEsceptico <cuenta/modelo>
+# el harness y el perfil en un proyecto
+python3 deploy.py -Anfitrion zcode -Proyecto ~/proyectos/mi-api -Perfil <perfil> \
+  -ModeloEjecutor <cuenta/modelo> -ModeloEsceptico <cuenta/modelo>
+```
+
+Para ZCode, además de copiar, reescribe la ruta del CLI en comandos y skills, adapta
+el frontmatter de los agentes y genera los `.zcode/agents/` del proyecto. Registra los
+hooks como `type: "process"`, con el intérprete por ruta absoluta, para que no dependan
+del `PATH` que herede el hook.
+
+**Límites en ZCode** (09-12-2026):
+
+- **Solo lectura por prompt.** El reflector y el curador buscan con `Bash`, así que su
+  "solo lectura" es una instrucción y no un bloqueo técnico.
+- **El gate y los subagentes.** ZCode corre los subagentes en segundo plano y no los
+  nombra en `Stop`: el gate bloquea una vez por turno mientras se espera a uno.
+- **El escéptico es global.** El modelo se fija al desplegar. Un `esceptico.modelo` del
+  perfil que no coincide con el instalado es un error con remedio, nunca se ignora.
+- **El interruptor de emergencia.** No está verificado que `HARNESS_STOP=off` llegue
+  al hook cuando ZCode se abre desde el Dock de macOS, donde la app no hereda el
+  entorno de la terminal. Lo que sí funciona sin esa variable: `/fase-pausa` (una fase
+  `pausada` no bloquea) y poner `hooks.enabled` en `false` en la configuración, que
+  pide abrir una sesión nueva.
+
+Los contratos de los hooks, con los payloads capturados en cada anfitrión, están en
+[hook-payloads.md](hook-payloads.md).
 
 ## Dónde va cada corrección
 
@@ -52,22 +138,23 @@ elige la primera que lo corrige:
 
 ## Referencia del CLI
 
-`python ~/.claude/hooks/cli.py <subcomando>`. Todos aceptan `--project <ruta>`; si no
-se indica, se usa el proyecto del directorio actual.
+`<CLI> <subcomando>`, donde `<CLI>` es `python "$HOME/.claude/hooks/cli.py"` en Claude
+Code y `python3 "$HOME/.zcode/hooks/cli.py"` en ZCode (`python` en Windows). Todos
+aceptan `--project <ruta>`; si no se indica, se usa el proyecto del directorio actual.
 
 | Subcomando | Qué hace |
 |---|---|
-| `open-ticket --ticket-id --nroticket --desarrollador --fecha DD-MM-YYYY --perfil` | Crea el ticket y fija `ticket_context.json`. Se rechaza si la fase activa está corriendo, incluso con el mismo id. Avisa, sin bloquear, si falta o es inválido `.claude/prueba_asistida.json` |
+| `open-ticket --ticket-id --nroticket --desarrollador --fecha DD-MM-YYYY --perfil` | Crea el ticket y fija `ticket_context.json`. Se rechaza si la fase activa está corriendo, incluso con el mismo id. Avisa, sin bloquear, si falta o es inválido `.claude/prueba_asistida.json`. En ZCode, regenera en `.zcode/agents/` los agentes del perfil |
 | `open-fase --fase fase_N` | Abre una fase, o reanuda una `pausada` sin gastar intento. Rechaza la apertura si una fase de `depende_de` no está aprobada, o si otra fase está corriendo (hay que pausarla o cerrarla). Valida el plan, incluidas las `citas` contra `ticket.md`, e imprime la ruta del requerimiento. La primera vez escribe `base.json` (el commit de apertura y lo que ya estaba sin commitear) e imprime la base del cambio |
 | `pausar-fase [--motivo]` | Pausa la fase activa (solo desde `en_ejecucion`, `en_correccion` o `en_verificacion`) y guarda el motivo en `pausas`. No toca el intento ni el historial de fallos. En `pausada`, `record-veredicto` y `generar-prueba` se rechazan |
 | `validate --contrato <nombre> --archivo <ruta>` | Valida un JSON contra su contrato (`plan`, `checks`, `veredicto`, `fase_state`, `ticket_context`, `hallazgos`, `prueba_asistida`). Con `plan`, si junto al archivo hay un `ticket.md`, cada cita de `fases[].citas` tiene que aparecer textual en él |
 | `run-checks` | Corre los checks de la fase y escribe `checks.json`. Con errores bloqueantes registra el fallo (origen `check`), suma el intento o escala, y sale con 1; si no, deja la fase en `en_verificacion`. Guarda en `checks.json` la `huella_cambio` (los archivos del cambio de la fase, medido contra `base.json`, y el sha256 de cada uno) y el `base_commit`, y agrega un `warning` `verificacion_tocada` por cada pieza de verificación que la fase tocó sin que el plan la nombre |
 | `record-veredicto --archivo [--modelo-esceptico]` | Registra el veredicto del escéptico; si rechaza, incrementa el intento. Solo en `en_verificacion` y con el `checks.json` del intento; si el código cambió desde `run-checks` lo rechaza nombrando los archivos, sin gastar intento. `--modelo-esceptico` guarda en `juicio_esceptico.modelo` qué modelo juzgó |
-| `modelo-esceptico --ejecutor <modelo\|desconocido>` | Imprime el modelo de Claude con el que debe juzgar el escéptico: `esceptico.modelo` de `rules.json` si está; si no, `sonnet`, salvo que el ejecutor ya sea Sonnet (entonces `opus`). Así quien juzga no comparte los puntos ciegos de quien hizo el trabajo |
+| `modelo-esceptico --ejecutor <modelo\|desconocido>` | Imprime con qué modelo debe juzgar el escéptico, para que quien juzga no comparta los puntos ciegos de quien hizo el trabajo. Manda `esceptico.modelo` de `rules.json` (un alias de Claude o `proveedor/modelo`). Sin él: en Claude Code, `sonnet`, salvo que el ejecutor ya sea Sonnet (entonces `opus`); en ZCode, el `model:` del `skeptic` instalado, porque la invocación no admite modelo. En ZCode avisa si el escéptico hereda el de la sesión o juzga con la misma familia que el ejecutor, y es un error con remedio si el perfil fija un modelo que el instalado no usa |
 | `generar-prueba --pasos-json` | Valida los pasos (`paso`, `esperado`, `quien` = `agente`\|`humano`; un `agente` lleva `esperado`; un `humano` explícito lleva `motivo`; sin `quien` es `humano`), escribe `prueba_manual.md` y `prueba_pasos.json`, y cuenta los pasos del probador. Avisa, sin rechazar, si hay pasos `agente` y falta el setup, el setup es inválido, o `prueba_asistida.json` dice `"navegador": null` (el probador corre entonces solo los de consulta o API) |
 | `setup-prueba [--navegador <s> \| --sin-navegador] [--base <s> \| --sin-base] [--ambiente] [--prohibida <h>]...` | Sin opciones, muestra la configuración de la prueba asistida. Con ellas, exige decidir navegador **y** base, valida y escribe `.claude/prueba_asistida.json`. `--ambiente` y `--prohibida` solo con `--base`. Rechaza un proyecto sin `.claude/rules.json` |
 | `record-manual --resultado ok\|fallo [--paso --observacion] [--aceptar-cambio <motivo>]` | Registra la prueba manual. Un `ok` se rechaza si el código cambió desde `run-checks`, salvo que el humano pase `--aceptar-cambio` con su motivo, que queda en `prueba_manual.cambio_posterior`. Un `fallo` entra siempre. Con `ok`, avisa sin rechazar si el guion tenía pasos del probador y falta `prueba_asistida.md`, o si ese reporte tiene pasos `falla` |
-| `doctor [--project] [--settings <ruta>] [--fuente <carpeta del harness>]` | Diagnóstico de solo lectura: Python, git, piezas instaladas, hooks en `settings.json`, perfil, checks estructurales declarados, git y `.gitignore` del proyecto, prueba asistida y fase activa. Con `--fuente`, compara lo instalado con el repositorio del harness. Cada línea es `ok`, `aviso` o `falla` con su remedio; sale con 1 si hay alguna `falla` |
+| `doctor [--project] [--settings <ruta>] [--fuente <carpeta del harness>]` | Diagnóstico de solo lectura del anfitrión donde está instalado: Python, git, piezas instaladas, hooks en la configuración del anfitrión (`hooks.enabled` incluido en ZCode), perfil, checks estructurales declarados, git y `.gitignore` del proyecto, prueba asistida y fase activa. Con `--fuente`, compara lo instalado con el repositorio del harness (en ZCode, contra la fuente tal como se instala allí). En ZCode revisa además que el escéptico no herede el modelo de la sesión y que los agentes del perfil estén generados en `.zcode/agents/`. Cada línea es `ok`, `aviso` o `falla` con su remedio; sale con 1 si hay alguna `falla` |
 | `record-hallazgos --archivo [--ticket --fase]` | Registra la propuesta del reflector. Solo sobre una fase `aprobada` o `escalado`; con `--ticket --fase`, sobre una fase ya cerrada |
 | `resolver-hallazgo --id <hN\|TICKET/fase_N/hN> --decision ok\|no\|editar [--texto] [--motivo] [--nueva \| --reincide <ref>]` | Resuelve un hallazgo y lo escribe en la biblioteca. `--nueva` ignora el `reincide` del reflector; `--reincide` fija la lección a la que reincide. Solo valen con `ok` o `editar`, y no juntos. Una reincidencia aprobada no crea entrada: agrega una línea `falló` a la original |
 | `hallazgo --texto [--dimension] [--componente] [--ticket --fase]` | Hallazgo humano, en la fase activa; entre tickets, en la fase de `--ticket --fase` (que debe haberse abierto) |
@@ -119,17 +206,19 @@ obligatorias y `null` significa "no hay":
 ```
 
 `ambiente` es opcional (sin él, el que esté activo). Ningún perfil trae el archivo:
-`deploy.ps1` copia el perfil con `-Force` y lo pisaría; lo vigila un test.
+el despliegue copia el perfil encima de `.claude/` y lo pisaría; lo vigila un test.
 
-Las `prohibidas` son además un bloqueo técnico. `setup-prueba` genera
-`<proyecto>/.claude/agents/probador.md`: el probador genérico con las `prohibidas`
-sumadas a `disallowedTools` y una marca de generado. Claude Code prefiere el agente
-del proyecto al global del mismo nombre, así que el deploy, que pisa el global, no
-quita el bloqueo. `open-ticket` lo regenera si falta o quedó distinto del genérico
-(por ejemplo, tras un deploy). Sin `prohibidas` el archivo generado se borra. Un
-`probador.md` del proyecto sin la marca es del humano: no se toca y se avisa. Cada
-prohibida es un nombre de herramienta, sin comas ni espacios. Ningún perfil trae un
-`agents/probador.md`, por la misma razón que el JSON.
+Las `prohibidas` son además un bloqueo técnico. `setup-prueba` genera el probador del
+proyecto en la carpeta de agentes del anfitrión
+(`<proyecto>/.claude/agents/probador.md` en Claude Code,
+`<proyecto>/.zcode/agents/probador.md` en ZCode): el probador genérico con las
+`prohibidas` sumadas a `disallowedTools` y una marca de generado. El anfitrión prefiere
+el agente del proyecto al global del mismo nombre, así que el despliegue, que pisa el
+global, no quita el bloqueo. `open-ticket` lo regenera si falta o quedó distinto del
+genérico (por ejemplo, tras un despliegue). Sin `prohibidas` el archivo generado se
+borra. Un `probador.md` del proyecto sin la marca es del humano: no se toca y se avisa.
+Cada prohibida es un nombre de herramienta, sin comas ni espacios. Ningún perfil trae
+un `agents/probador.md`, por la misma razón que el JSON.
 
 ### La evidencia va atada al cambio
 
@@ -139,9 +228,10 @@ rastrear (`null` si el proyecto no tiene git; entonces no se compara nada).
 `record-veredicto` y `record-manual --resultado ok` la recalculan y rechazan si
 cambió, nombrando los archivos: lo que juzgó el escéptico y lo que probó el humano
 tiene que ser el mismo código que pasó los checks. No cuentan como cambio de la fase
-`.harness/`, `.claude/biblioteca/`, `.claude/prueba_asistida.json` ni
-`.claude/agents/probador.md`, que el harness escribe con la fase abierta. Por eso los
-archivos de trabajo del ciclo van dentro de `.harness/`.
+`.harness/`, `.claude/biblioteca/`, `.claude/prueba_asistida.json`,
+`.claude/agents/probador.md` ni, en ZCode, `.zcode/agents/`: los dos últimos son
+copias que el harness escribe con la fase abierta. Por eso los archivos de trabajo del
+ciclo van dentro de `.harness/`.
 
 El cambio de la fase se mide contra **la base de la fase**, no contra HEAD.
 `open-fase` la escribe una sola vez en `fase_N/base.json` (reabrir, reanudar o
@@ -353,8 +443,13 @@ profiles/<perfil>/
 }
 ```
 
-`esceptico.modelo` es opcional (`haiku`, `sonnet`, `opus` o `fable`): fija el modelo del
-escéptico para el proyecto. Sin él, juzga Sonnet, u Opus si el ejecutor ya es Sonnet.
+`esceptico.modelo` es opcional y fija el modelo del escéptico para el proyecto: un
+alias de Claude (`haiku`, `sonnet`, `opus` o `fable`) o `proveedor/modelo`, con el
+nivel de razonamiento opcional después de `$`. Sin él, en Claude Code juzga Sonnet, u
+Opus si el ejecutor ya es Sonnet. En ZCode el modelo sale de la definición del agente:
+el valor tiene que coincidir con el del `skeptic` instalado, y si no, `modelo-esceptico`
+falla diciendo con cuál desplegar de nuevo (ver
+[Anfitriones](#anfitriones-claude-code-y-zcode)).
 
 Severidad: `error` bloquea; `warning` se reporta en `checks.json` y el escéptico
 decide si importa. Un check nuevo conviene que entre como `warning` y se promueva a
@@ -387,13 +482,17 @@ ejecuta (`agente_ejecutor`).
 
 ## Usarlo con otro modelo que no sea Claude
 
+El harness ya corre en **ZCode** sin adaptador (ver
+[Anfitriones](#anfitriones-claude-code-y-zcode)). Los caminos de abajo siguen valiendo
+para Claude Code con modelos que no son Claude y para cualquier otra herramienta.
+
 El harness tiene dos capas, y solo una depende de Claude Code:
 
 | Capa | Archivos | ¿Depende de Claude Code? |
 |---|---|---|
 | **Núcleo determinista** | `harness/hooks/cli.py`, `harness/hooks/lib/`, `rules.json`, `checks/`, contratos JSON | **No.** Es Python 3.12 sin dependencias; lo puede invocar cualquier agente o una persona |
 | **Prompts** | `harness/agents/*.md`, `harness/skills/*/SKILL.md`, `harness/commands/*.md`, agentes del perfil | **No en su contenido.** Son instrucciones en Markdown que sirven como *system prompt* de cualquier modelo. El frontmatter (`model: opus`, `tools:`) sí es de Claude Code |
-| **Cableado** | Registro de hooks en `settings.json`, subagentes con contexto aislado, comandos `/…`, carga de skills | **Sí.** Es lo que hay que reemplazar |
+| **Cableado** | Registro de hooks en la configuración del anfitrión, subagentes con contexto aislado, comandos `/…`, carga de skills | **Sí.** Es lo que hay que reproducir en la otra herramienta; ZCode ya lo trae |
 
 Hay tres caminos, de menos a más trabajo.
 
@@ -437,6 +536,9 @@ echo '{"tool_input": {"file_path": "C:/ruta/absoluta/al/archivo"}, "cwd": "C:/ru
 - Exit 0: todo bien.
 - Exit 2: hubo violaciones. El **stderr** trae el mensaje; devuélveselo al modelo
   para que corrija antes de seguir.
+- En ZCode, o con `HARNESS_ANFITRION=zcode`, responde al revés: exit 0 y el motivo en
+  un JSON `{"additionalContext": …}` por stdout, que es lo único que ese anfitrión le
+  hace llegar al modelo (`docs/hook-payloads.md`).
 
 Si tu herramienta no tiene eventos de post-escritura, pídele al agente en su prompt
 que lo corra él mismo, o confía en `run-checks` (punto 3), que revisa todo el diff de
@@ -455,7 +557,8 @@ están en `docs/hook-payloads.md`.
 
 **3. Orquestación.** Usa `harness/skills/ticket-loop/SKILL.md` como instrucciones del
 agente principal, y el CLI tal cual. Las rutas `$HOME/.claude/hooks/cli.py` de los
-documentos apuntan al lugar donde despliegues `harness/hooks/`; ajústalas si usas otro.
+documentos apuntan al lugar donde despliegues `harness/hooks/`; ajústalas si usas otro
+(`deploy.py -Anfitrion zcode` ya las reescribe para ZCode).
 
 **4. Subagentes con contexto aislado.** El escéptico y el reflector deben correr como
 **conversaciones nuevas**, con `harness/agents/skeptic.md` o
@@ -505,10 +608,16 @@ Tests que protegen el diseño:
 - `TestSeparacionDePlanos`: `harness/` no menciona ningún stack.
 - `TestReferenciasDelHarness`: toda skill, subagente, subcomando y comando nombrado en
   `harness/**/*.md` existe.
-- `test_ningun_perfil_trae_biblioteca`: `deploy.ps1` nunca puede pisar la biblioteca
+- `test_ningun_perfil_trae_biblioteca`: el despliegue nunca puede pisar la biblioteca
   de un proyecto.
 - `test_documentacion`: el README menciona cada comando de `harness/commands/`, este
-  documento cada subcomando de `cli.py`, y ningún encabezado `## ` se repite entre los dos.
+  documento cada subcomando de `cli.py`, ningún encabezado `## ` se repite entre los
+  dos, los dos README dicen cómo se instala en cada anfitrión, y la estructura de este
+  documento nombra lo que hay en el repo, y solo eso.
+- `test_anfitrion` y `test_deploy`: lo que cambia entre Claude Code y ZCode vive en
+  `lib/anfitrion.py`; `deploy.py` instala en cada anfitrión y, con Claude Code, deja
+  los mismos archivos que `deploy.ps1`. Comandos y skills escriben la invocación del
+  CLI de una sola forma, para que el despliegue pueda reescribirla.
 - `test_presupuesto_de_prompts`: ninguna skill pasa de 200 líneas ni un agente de 230,
   y todo archivo de `references/` existe y está nombrado en su `SKILL.md`. Lo que solo
   hace falta en una situación (plantillas, ejemplos, el cierre de fase) vive en
@@ -530,27 +639,29 @@ Documentos de diseño:
 |---|---|
 | `docs/superpowers/specs/2026-07-28-ia-harness-engineering-design.md` | La spec: decisiones D1–D13, contratos, ciclo, verificación |
 | `docs/superpowers/plans/harness-advance.md` | Plan de esta versión: origen en Harness² y decisiones DA1–DA9 |
-| `docs/hook-payloads.md` | Payloads reales de los hooks, capturados con una sonda |
+| `docs/hook-payloads.md` | Payloads reales de los hooks en cada anfitrión, capturados con una sonda, y cómo responde cada uno a lo que un hook devuelve |
 | `docs/superpowers/specs/2026-11-02-reporte-y-aprendizaje-design.md` | Reincidencia, lección implementada y reporte: qué se decidió y por qué |
 | `docs/superpowers/plans/2026-11-02-reporte-y-aprendizaje.md` | Plan de esa versión (8 tareas) |
 
 ## Estructura del repositorio
 
 ```
-├── harness/                  harness genérico → ~/.claude/
-│   ├── agents/               skeptic.md, reflector.md, curador.md
-│   ├── commands/             /ticket-abrir, /fase, /fase-pausa, /fase-ok, /fase-fallo, /hallazgo*, /hallazgo-hecho,
-│   │                         /biblioteca-curar, /curacion-ok, /curacion-no, /curacion-editar
-│   ├── hooks/                check_rules.py (PostToolUse), gate_phase.py (Stop), cli.py, report.py, lib/
+├── harness/                  harness genérico → ~/.claude/ (Claude Code) o ~/.zcode/ (ZCode)
+│   ├── agents/               skeptic.md, reflector.md, curador.md, probador.md
+│   ├── commands/             los /comandos: /ticket-abrir, /fase…, /harness-setup, /harness-doctor
+│   ├── hooks/                check_rules.py (PostToolUse), gate_phase.py (Stop), cli.py, report.py
+│   │   └── lib/              estado, contratos, checks, doctor y anfitrion.py
 │   └── skills/               ticket-loop, task-planner
 ├── profiles/                 un perfil por proyecto → <proyecto>/.claude/
 │   └── crud-api/
 ├── tests/                    suite unittest del harness
-├── docs/                     spec, planes y payloads de hooks
-├── historico/                archivos de partida, ya migrados
+├── docs/                     tecnico.md, hook-payloads.md, spec y planes
+├── README.md                 guía de uso, en español
+├── README-english.md         guía de uso, en inglés
 ├── task-plannerv2.md         fuente del planner v3
-├── registrar_hooks.py        fusiona los hooks en settings.json; lo llama deploy.ps1, no se despliega
-└── deploy.ps1                despliegue a ~/.claude y al proyecto
+├── registrar_hooks.py        fusiona los hooks en la configuración del anfitrión; lo llaman deploy.py y deploy.ps1, no se despliega
+├── deploy.py                 despliegue en cualquier sistema: Claude Code o ZCode
+└── deploy.ps1                despliegue a ~/.claude y al proyecto (Claude Code en Windows)
 ```
 
 ## Pendientes conocidos
@@ -576,3 +687,14 @@ decisión, humana):
    Claude: Sonnet por defecto, Opus si el ejecutor es Sonnet). Tickets en paralelo se
    descartó por ahora: no ocurre en el trabajo diario (hay un solo `current.json` por
    proyecto).
+
+7. **ZCode** (08 y 09-12-2026): el harness corre en ZCode. Verificado en vivo: el
+   `additionalContext` de `check_rules.py` le llega al modelo, el `matcher` de
+   `PostToolUse` se dispara al editar, `Stop` llega sin `background_tasks` con un
+   subagente en vuelo, y `CLAUDE_CODE_SESSION_ID` coincide con `session_id`. Sin ver en
+   vivo todavía: que el motivo de `gate_phase.py` (exit 2 en `Stop`) le llegue al
+   modelo, que `HARNESS_STOP=off` llegue al hook con ZCode abierto desde el Dock, y un
+   ticket real de punta a punta. Los límites de hoy están en
+   [Anfitriones](#anfitriones-claude-code-y-zcode). Queda para después: fijar el modelo
+   del escéptico por proyecto en ZCode, hoy es global, y probar `permissionMode: plan`
+   para que la solo lectura del reflector y del curador sea un bloqueo técnico.

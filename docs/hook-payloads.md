@@ -1,14 +1,28 @@
-# Payloads reales de los hooks de Claude Code
+# Payloads reales de los hooks
 
-> Capturados el 28-07-2026 con `harness/hooks/probe_hook.py` en esta máquina
-> (Claude Code sobre Windows 11, Python 3.12). **Los hooks del harness deben usar
-> estos nombres de campo, no los asumidos en el plan.**
+> Capturados con `harness/hooks/probe_hook.py`, una sonda temporal que guarda en
+> `probe-out/` lo que el anfitrión le entrega a un hook. **Los hooks del harness deben
+> usar estos nombres de campo, no los asumidos en el plan.**
+>
+> - **Claude Code**: el 28-07-2026, sobre Windows 11 con Python 3.12. El
+>   `background_tasks` de `Stop`, el 27-11-2026.
+> - **ZCode**: el 08-12-2026 (`Stop`, con y sin un subagente en vuelo) y el 09-12-2026
+>   (`PostToolUse` de `Edit`), sobre macOS con ZCode 4.1.2 y Python 3.14.
 >
 > Cómo re-capturar si algo cambia en una versión futura: registrar `probe_hook.py`
-> en `~/.claude/settings.json` para `PostToolUse` y `Stop`, editar cualquier archivo,
-> terminar un turno, y leer `probe-out/`.
+> junto a los hooks del harness, para `PostToolUse` y `Stop`, en la configuración del
+> anfitrión (`~/.claude/settings.json` o `~/.zcode/cli/config.json`); editar cualquier
+> archivo, terminar un turno y leer `probe-out/`. En ZCode hay que abrir una sesión
+> nueva después de tocar la configuración: no se recarga en caliente.
 
-## `PostToolUse`
+El harness registra los mismos dos hooks en los dos anfitriones: `check_rules.py` en
+`PostToolUse` y `gate_phase.py` en `Stop`. Leen los mismos nombres de campo. Lo que
+cambia es cómo se registran y cómo un hook le responde al modelo:
+[los dos anfitriones, lado a lado](#los-dos-anfitriones-lado-a-lado).
+
+## Claude Code (Windows 11, Python 3.12)
+
+### `PostToolUse`
 
 ```json
 {
@@ -56,8 +70,10 @@ Notas:
   independientemente de cuántas ediciones lo hayan tocado en el turno.
 - Los hooks se aplican **sin reiniciar la sesión**: al guardar `settings.json` el
   siguiente evento ya los ejecuta. Esto vale para desarrollo del harness.
+- Con exit 2, el **stderr** vuelve al modelo. Es el camino que usa `check_rules.py`
+  para exigir la corrección.
 
-## `Stop`
+### `Stop`
 
 ```json
 {
@@ -123,7 +139,224 @@ Notas:
   puede observar el `Stop` de su controlador — por eso la captura de este payload se
   hizo en la sesión principal y no se delegó.
 
-## Desvíos respecto al plan
+## ZCode (macOS, ZCode 4.1.2)
+
+Además de la sonda se leyó el CLI que trae la app (`zcode.cjs`, v0.18.3), porque
+hay comportamientos que un payload no muestra. Lo que viene de ahí está marcado
+**leído en el runtime**, con el nombre de la función que lo decide; lo demás se
+capturó o se comprobó en vivo.
+
+### `PostToolUse`
+
+Capturado el 09-12-2026 después de un `Edit`, con los textos largos recortados:
+
+```json
+{
+  "cwd": "/Volumes/…/harness-advance",
+  "hookEventName": "PostToolUse",
+  "mode": "guarded",
+  "sessionId": "sess_bc06f21a-1812-431a-9d3b-307926a0ef5a",
+  "timestamp": "2026-12-09T15:44:04.483Z",
+  "toolCallId": "call_61f12cc48c1b4bc7974f1a78",
+  "toolInput": {
+    "file_path": "/Volumes/…/harness-advance/tests/test_hook_gate_phase.py",
+    "old_string": "RAIZ = Path(__file__).resolve().parents[1]\n…",
+    "new_string": "RAIZ = Path(__file__).resolve().parents[1]\n…",
+    "replace_all": false
+  },
+  "toolName": "Edit",
+  "toolResponse": {
+    "filePath": "/Volumes/…/harness-advance/tests/test_hook_gate_phase.py",
+    "oldString": "…",
+    "newString": "…",
+    "originalFile": "import json\nimport os\n…",
+    "structuredPatch": [ { "oldStart": 9, "oldLines": 13, "newStart": 9, "newLines": 16,
+                           "lines": ["…"] } ],
+    "userModified": false,
+    "replaceAll": false,
+    "matchStrategy": "exact",
+    "matchCandidateCount": 1
+  },
+  "toolResultPreview": "{\"filePath\": \"…\"}",
+  "traceId": "8d3a3137-c8e4-4b31-b1e8-7cb6d394d1be",
+  "turnId": "turn_1ab8323d-3c38-4fd3-9e6a-afd42740fbfd",
+  "hook_event_name": "PostToolUse",
+  "permission_mode": "guarded",
+  "session_id": "sess_bc06f21a-1812-431a-9d3b-307926a0ef5a",
+  "transcript_path": "/var/folders/…/T/zcode-hook-…/transcript.jsonl",
+  "transcriptPath": "/var/folders/…/T/zcode-hook-…/transcript.jsonl",
+  "tool_name": "Edit",
+  "tool_input": { "…": "igual que toolInput" },
+  "tool_use_id": "call_61f12cc48c1b4bc7974f1a78",
+  "tool_response": { "…": "igual que toolResponse" }
+}
+```
+
+Notas:
+
+- Es el objeto interno de ZCode (`camelCase`: `toolName`, `toolInput`,
+  `toolResponse`…) más, al final, los alias de Claude Code (`tool_input`, `tool_name`,
+  `tool_use_id`, `tool_response`, `session_id`, `permission_mode`,
+  `hook_event_name`, `transcript_path`). El harness lee los de siempre.
+- `tool_input.file_path` llega absoluta. **Confirmado en vivo el 08-12-2026:** un
+  archivo de `/tmp/harness-vivo` se juzgó con el perfil de ese proyecto aunque `cwd`
+  era la carpeta del repo del harness (desvío 1).
+- No trae `prompt_id`, `effort` ni `duration_ms`. Trae `timestamp`, `traceId` y
+  `turnId`. `tool_use_id` tiene la forma `call_…`. `mode` / `permission_mode` valió
+  `build` y `guarded`.
+- **El `matcher` es una lista exacta de herramientas** cuando solo tiene letras,
+  números, `_` y `|`; con otro carácter se trata como expresión regular (leído en el
+  runtime, `matchesHookMatcher`). `Edit|Write|MultiEdit` cubre `Edit` y `Write`.
+  ZCode cuenta además `ApplyPatch` como `Write` y `Edit` al evaluarlo
+  (`hookMatcherToolNamesForTool`). **Confirmado en vivo:** con ese `matcher` el hook
+  se disparó para un `Edit`.
+- `transcript_path` es un temporario que se escribe para el hook y se borra al
+  terminar: no sirve para leerlo después.
+
+### `Stop`
+
+Capturado el 08-12-2026 al terminar el turno **con un subagente (`Explore`) todavía
+corriendo en segundo plano**:
+
+```json
+{
+  "cwd": "/Volumes/…/harness-advance",
+  "hookEventName": "Stop",
+  "mode": "build",
+  "responsePreview": "Subagente lanzado.",
+  "responseText": "Subagente lanzado.",
+  "sessionId": "sess_2d7ec12f-4a67-48be-b478-f7d39482e022",
+  "stopHookActive": false,
+  "timestamp": "2026-12-08T13:06:53.973Z",
+  "toolCallCount": 1,
+  "traceId": "b071910d-8bd7-47d3-81f8-c3ead2e3cdda",
+  "turnId": "turn_5a78f0c1-7105-45a6-a141-65dfa8e65b91",
+  "hook_event_name": "Stop",
+  "permission_mode": "build",
+  "session_id": "sess_2d7ec12f-4a67-48be-b478-f7d39482e022",
+  "transcript_path": "/var/folders/…/T/zcode-hook-…/transcript.jsonl",
+  "transcriptPath": "/var/folders/…/T/zcode-hook-…/transcript.jsonl",
+  "last_assistant_message": "Subagente lanzado.",
+  "stop_hook_active": false
+}
+```
+
+Campos que usa `gate_phase.py`:
+
+| Campo | Uso |
+|---|---|
+| `stop_hook_active` | Indicador de reentrada. Vale `true` en todo `Stop` que sigue a una continuación forzada por un hook dentro del mismo turno (leído en el runtime: `runStopHooks` recibe `stopHookContinuationCount > 0`). Mismo uso que en Claude Code |
+| `cwd` | Directorio de la sesión. Única vía para ubicar el proyecto, igual que en Claude Code |
+| `session_id` | El mismo id que `CLAUDE_CODE_SESSION_ID` deja en el shell del agente (**confirmado el 09-12-2026**, coinciden en la sesión en curso). Mismo uso que en Claude Code |
+| `background_tasks` | **No existe.** El bundle entero no contiene esa cadena |
+
+Notas:
+
+- **`Stop` sí se dispara con un subagente en vuelo, y no dice cuál.** Las dos
+  capturas del 08-12-2026 tienen las mismas claves: la de `Subagente lanzado.`, con el
+  subagente corriendo, y la de `Subagente terminado.`, el turno que siguió a su aviso.
+  En Claude Code `_subagente_en_vuelo` exime al que espera; aquí no tiene con qué, así
+  que el gate bloquea y le suma al mensaje una línea: si el siguiente paso ya corre
+  en un subagente en segundo plano, no relanzarlo. Terminar el turno ya no se bloquea,
+  porque ese `Stop` llega con `stop_hook_active`. Cuesta un bloqueo por turno
+  mientras se espera a un subagente (`anfitrion.stop_no_ve_subagentes`).
+- Vienen los dos nombres de cada alias (`stop_hook_active` y `stopHookActive`,
+  `session_id` y `sessionId`). El harness lee el de Claude Code.
+- `last_assistant_message` viene completo. **No usarlo**, por la misma razón que en
+  Claude Code.
+
+### Cómo le responde un hook a ZCode
+
+Leído en el runtime (`processHookExecutionResult`, `parseHookStdout`,
+`createExitCodeBlockOutput`, `processHookOutput`). Lo que además se confirmó en vivo
+está dicho.
+
+- **Exit 0.** Un stdout vacío, o que no empieza con `{`, no hace nada. Un objeto JSON
+  se valida contra el esquema de ZCode, y el que no lo pasa hace fallar al hook
+  (`Hook stdout failed HookJSONOutput schema validation`). Las claves del esquema:
+  `additionalContext`, `additional_context`, `continue`, `decision` (`approve` o
+  `block`), `hookSpecificOutput`, `reason`, `stopReason`, `suppressOutput` y
+  `systemMessage`.
+- **El `additionalContext` de un `PostToolUse` le llega al modelo**, pegado al
+  resultado de la herramienta como `PostToolUse:<herramienta> hook additional
+  context: …`. **Confirmado en vivo el 08-12-2026:** el motivo que `check_rules.py`
+  imprimió por stdout llegó entero al modelo de la sesión de prueba. Es el camino que
+  usa el harness: `{"additionalContext": "…"}` y exit 0.
+- **Exit 2.** En `Stop`, el turno no termina: el stderr, recortado a 4000 caracteres,
+  vuelve al modelo como `Stop hook additional context: …`. En `PostToolUse`, el turno
+  se corta con el stderr como error y **no** le llega al modelo como contexto: por
+  eso `check_rules.py` no sale con 2 en ZCode. Que `gate_phase.py` sale con 2 se
+  comprobó a mano; que ese motivo le llega al modelo está leído en el runtime, no
+  capturado.
+- **Tope de continuaciones.** Un hook de `Stop` fuerza a lo sumo 3 continuaciones por
+  turno (`shouldContinueAfterStopHooks`, con `stopHookContinuationCount`). Después el
+  turno termina aunque el hook siga saliendo con 2.
+- **Límites de cada hook**: 60 segundos y 32 KB de salida, por defecto
+  (`hooks.timeoutMs` y `hooks.maxOutputBytes` en la configuración).
+- **Variables de entorno del hook**: ZCode fija en él `CLAUDE_CODE_SESSION_ID`,
+  `CLAUDE_PROJECT_DIR`, `CLAUDE_SESSION_ID`, `ZCODE_PROJECT_DIR` y `ZCODE_SESSION_ID`.
+
+### La configuración de los hooks
+
+Vive en `~/.zcode/cli/config.json`. La escribe `registrar_hooks.py`, que fusiona las
+dos entradas sin tocar el resto del archivo.
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "events": {
+      "PostToolUse": [
+        { "matcher": "Edit|Write|MultiEdit",
+          "hooks": [ { "type": "process",
+                       "command": "/ruta/absoluta/python3",
+                       "args": ["/Users/<usuario>/.zcode/hooks/check_rules.py"] } ] }
+      ],
+      "Stop": [
+        { "matcher": "",
+          "hooks": [ { "type": "process",
+                       "command": "/ruta/absoluta/python3",
+                       "args": ["/Users/<usuario>/.zcode/hooks/gate_phase.py"] } ] }
+      ]
+    }
+  }
+}
+```
+
+- **No se recarga en caliente.** Se lee al crear la sesión. **Confirmado el
+  08-12-2026:** tras agregar la sonda, la sesión que estaba abierta no la corrió; una
+  sesión nueva sí.
+- **`hooks.enabled` tiene que ser `true`.** ZCode trae los hooks apagados: sin esa
+  clave no corre ninguno (leído en el runtime, `resolveWorkspaceHookRuntimeRoot`: solo
+  cuenta un `enabled: true` explícito).
+- **Los eventos admitidos son fijos.** Dentro de `hooks.events` solo valen
+  `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`,
+  `PostToolUse`, `PostToolUseFailure` y `Stop`: otro nombre no pasa la validación
+  (leído en el runtime).
+- Con `type: "process"` el intérprete va aparte y por ruta absoluta, así que el hook
+  no depende del `PATH` que herede.
+
+## Los dos anfitriones, lado a lado
+
+| | Claude Code | ZCode |
+|---|---|---|
+| Dónde se registra | `~/.claude/settings.json` | `~/.zcode/cli/config.json`, con `hooks.enabled: true` |
+| Forma de la entrada | `{"type": "command", "command": "python \"…/hooks/x.py\""}` | `{"type": "process", "command": "<intérprete absoluto>", "args": ["…/hooks/x.py"]}` |
+| Se recarga en caliente | Sí, al guardar | No: al abrir una sesión |
+| `PostToolUse` le hace llegar la violación al modelo | stderr + exit 2 | stdout `{"additionalContext": …}` + exit 0 |
+| `Stop` bloquea el turno | stderr + exit 2 | stderr + exit 2, o JSON `{"decision": "block", "reason": …}` |
+| `background_tasks` | Sí | No |
+| `stop_hook_active` | Sí | Sí |
+| `prompt_id`, `effort`, `duration_ms` | Sí | No; trae `timestamp`, `traceId`, `turnId` |
+| `transcript_path` | La transcripción de la sesión | Un temporario que se borra al terminar el hook |
+| Subagentes | Informados en `Stop` mientras corren | Corren en segundo plano y `Stop` no los nombra |
+
+Lo que cambia entre los dos vive en `harness/hooks/lib/anfitrion.py`: el resto del
+harness no sabe en cuál corre.
+
+## Desvíos respecto del plan
+
+Valen para los dos anfitriones.
 
 ### 1. El orden de resolución del proyecto estaba invertido (afecta a la Task 9)
 

@@ -149,6 +149,107 @@ class TestRegistrar(unittest.TestCase):
         self.assertEqual(set(nuevo["hooks"]), {"PostToolUse", "Stop"})
 
 
+PY = "/opt/homebrew/bin/python3"
+AJENO = {"hooks": [{"type": "command", "command": "echo hola"}]}
+
+
+class TestRegistrarEnZCode(unittest.TestCase):
+    """ZCode guarda los hooks en otro lugar y los trae apagados."""
+
+    def registrar(self, settings: dict | None = None, **kwargs):
+        return registrar_hooks.registrar(settings or {}, HOOKS, anfitrion="zcode",
+                                         python=PY, **kwargs)
+
+    def _nuestro(self, archivo: str) -> dict:
+        return {"type": "process", "command": PY,
+                "args": [str(Path(HOOKS) / archivo)]}
+
+    def test_registra_desde_cero_y_activa_los_hooks(self):
+        datos, lineas = self.registrar()
+        self.assertEqual(datos, {"hooks": {"enabled": True, "events": {
+            "PostToolUse": [{"matcher": MATCHER_CHECK,
+                             "hooks": [self._nuestro("check_rules.py")]}],
+            "Stop": [{"matcher": "", "hooks": [self._nuestro("gate_phase.py")]}]}}})
+        self.assertIn("hooks: activados (enabled)", lineas)
+
+    def test_activa_unos_hooks_apagados_sin_tocar_lo_ajeno(self):
+        # Registrados pero con `enabled` en falso: ZCode no correría ninguno.
+        apagado = {"model": "m", "hooks": {"enabled": False, "timeoutMs": 5000,
+                                            "events": {"PreToolUse": [AJENO]}}}
+        nuevo, _ = self.registrar(apagado)
+        self.assertEqual(nuevo["model"], "m")
+        self.assertEqual(nuevo["hooks"]["enabled"], True)
+        self.assertEqual(nuevo["hooks"]["timeoutMs"], 5000)
+        self.assertEqual(nuevo["hooks"]["events"]["PreToolUse"], [AJENO])
+
+    def test_segunda_vez_ya_estaba(self):
+        una_vez, _ = self.registrar()
+        _, lineas = self.registrar(una_vez)
+        self.assertEqual(lineas, ["PostToolUse (check_rules.py): ya estaba",
+                                  "Stop (gate_phase.py): ya estaba"])
+
+    def test_un_hook_nuestro_registrado_como_comando_pasa_a_process(self):
+        # A mano alguien pudo registrarlo como `command`, que depende del PATH del hook.
+        comando = f'python3 "{Path(HOOKS) / "gate_phase.py"}"'
+        datos, lineas = self.registrar({"hooks": {"enabled": True, "events": {
+            "Stop": [{"hooks": [{"type": "command", "command": comando}]}]}}})
+        entrada, = datos["hooks"]["events"]["Stop"]
+        self.assertEqual(entrada["hooks"], [self._nuestro("gate_phase.py")])
+        self.assertEqual(lineas[1], "Stop (gate_phase.py): ruta actualizada")
+
+    def test_sin_interprete_usa_el_que_corre_el_despliegue(self):
+        datos, _ = registrar_hooks.registrar({}, HOOKS, anfitrion="zcode")
+        hook, = datos["hooks"]["events"]["Stop"][0]["hooks"]
+        self.assertEqual(hook["command"], sys.executable)
+
+    def test_un_anfitrion_desconocido_es_error(self):
+        with self.assertRaises(ValueError):
+            registrar_hooks.registrar({}, HOOKS, anfitrion="cursor")
+
+    def test_un_bloque_hooks_que_no_es_objeto_es_error(self):
+        with self.assertRaises(ValueError):
+            self.registrar({"hooks": []})
+
+
+class TestMainEnZCode(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.config = Path(tmp.name) / "cli" / "config.json"
+
+    def test_crea_la_configuracion_con_los_hooks_activados(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            codigo = registrar_hooks.main(
+                ["--settings", str(self.config), "--hooks-dir", HOOKS,
+                 "--anfitrion", "zcode", "--python", PY])
+        self.assertEqual(codigo, 0)
+        datos = json.loads(self.config.read_text(encoding="utf-8"))
+        self.assertTrue(datos["hooks"]["enabled"])
+        self.assertEqual(sorted(datos["hooks"]["events"]), ["PostToolUse", "Stop"])
+
+    def test_la_configuracion_rota_no_se_toca(self):
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text("{ roto", encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            codigo = registrar_hooks.main(
+                ["--settings", str(self.config), "--hooks-dir", HOOKS,
+                 "--anfitrion", "zcode", "--python", PY])
+        self.assertEqual(codigo, 1)
+        self.assertEqual(self.config.read_text(encoding="utf-8"), "{ roto")
+        self.assertIn("HARNESS ·", error.getvalue())
+
+    def test_la_configuracion_con_hooks_que_no_son_objeto_no_se_toca(self):
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text('{"hooks": []}', encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            codigo = registrar_hooks.main(
+                ["--settings", str(self.config), "--hooks-dir", HOOKS,
+                 "--anfitrion", "zcode", "--python", PY])
+        self.assertEqual(codigo, 1)
+        self.assertEqual(self.config.read_text(encoding="utf-8"), '{"hooks": []}')
+        self.assertIn("HARNESS ·", error.getvalue())
+
+
 class TestMain(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

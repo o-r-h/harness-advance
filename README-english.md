@@ -1,7 +1,7 @@
 # IA Harness — *harness advance* version
 
 Engineering harness for developing with AI agents on real projects.
-Runs natively in **Claude Code**, and its core (CLI, contracts, and
+Runs natively in **Claude Code** and in **ZCode**, and its core (CLI, contracts, and
 checks) is pure Python, so it can also be used with other models (see
 [Using with another model](docs/tecnico.md#usarlo-con-otro-modelo-que-no-sea-claude)).
 
@@ -140,9 +140,10 @@ without blocking.
 - **It installs nothing and asks for no credentials.** Connecting the browser or the
   database (its version, its configuration, its login) is up to you; setup only
   records what is already there.
-- **Forbidden tools are a technical block**: the setup generates
-  `.claude/agents/probador.md` in the project, with those tools in `disallowedTools`.
-  It applies from the next session, and redeploying does not remove it.
+- **Forbidden tools are a technical block**: the setup generates a `probador.md` in the
+  project's agents folder (`.claude/agents/` in Claude Code, `.zcode/agents/` in ZCode),
+  with those tools in `disallowedTools`. It applies from the next session, and
+  redeploying does not remove it.
 - No profile ships that file, so redeploying does not overwrite it.
 
 One browser that works: the Playwright MCP (`@playwright/mcp`), with a pinned version
@@ -211,8 +212,8 @@ Each finding has:
 
 - **Version it with the project**: commit `.claude/biblioteca/` after
   approving findings, so the team receives it.
-- `deploy.ps1` never overwrites it: copies the profile without deleting and no profile
-  brings a `biblioteca/` folder (a test watches this).
+- The deployment (`deploy.py` or `deploy.ps1`) never overwrites it: copies the profile
+  without deleting and no profile brings a `biblioteca/` folder (a test watches this).
 - If `INDEX.md` has a merge conflict, run
   `cli.py reconstruir-biblioteca`: the index regenerates from the entries.
 - **For the planner, a lesson is a hypothesis**: if it uses it, it anchors it as
@@ -270,29 +271,60 @@ path could be a generated file git doesn't track, or something that isn't a path
 
 ## Installation and deployment
 
-Requirements: Windows with PowerShell 5.1, Python 3.12 (stdlib only), Git, and Claude Code.
+Requirements: Python 3.12 (stdlib only) and Git. The deployment is `deploy.py` and runs
+on any system; `deploy.ps1` is still the usual one for Claude Code on Windows.
 
-1. **Deploy** the generic harness and the project profile:
+| | Claude Code | ZCode |
+|---|---|---|
+| Installs into | `~/.claude/` | `~/.zcode/` |
+| Hooks registered in | `~/.claude/settings.json` | `~/.zcode/cli/config.json` |
+| Where the CLI is | `python "$HOME/.claude/hooks/cli.py"` | `python3 "$HOME/.zcode/hooks/cli.py"` on macOS and Linux (`python` on Windows) |
+| Skeptic's model | passed when invoked | fixed at deployment, with `-ModeloEsceptico` |
+| Background subagents | the `Stop` hook sees them and doesn't block while they run | the `Stop` hook doesn't see them: it blocks once per turn while waiting for one |
+
+**`<project>/.claude/` is the same in both hosts.** The profile (`rules.json`,
+`agents/`, `checks/`) and the lessons library live there and are versioned with the
+project. ZCode loads the project's agents from another folder: the deployment leaves an
+adapted copy in `<project>/.zcode/agents/`. Don't edit it by hand; it is regenerated
+from `.claude/agents/`, which is where an agent is edited.
+
+1. **Deploy** the generic harness and the project profile.
+
+   Claude Code on Windows:
 
    ```powershell
    .\deploy.ps1 -Proyecto "C:\ruta\al\proyecto" -Perfil <perfil>
    ```
 
-   Copies `harness/{hooks,agents,skills,commands}` to `~/.claude/` and
-   `profiles/<perfil>/` to `<project>/.claude/`. Also adds `.harness/` to
-   the project's `.gitignore`.
+   ZCode, on macOS or Linux (without `-Proyecto` it installs only the harness):
 
-   It also registers the two hooks (`check_rules.py` and `gate_phase.py`) in
-   `~/.claude/settings.json` and reports what it did with each. It only adds what's missing: it
-   doesn't touch your other hooks or the rest of the file, and if it modifies it leaves a backup
-   `settings.json.bak-dd-mm-yyyy-HHMMSS` first. If `settings.json` isn't valid JSON, it
-   doesn't touch it and deployment fails.
+   ```bash
+   python3 deploy.py -Anfitrion zcode -ModeloEsceptico <account/model>
+   python3 deploy.py -Anfitrion zcode -Proyecto ~/projects/my-api -Perfil <perfil> \
+     -ModeloEjecutor <account/model> -ModeloEsceptico <account/other-model>
+   ```
 
-   With `-SinHooks` it doesn't touch `settings.json`: prints the block with your paths for you to
-   merge manually inside the `hooks` object.
+   `-ModeloEjecutor` is the model of the profile's executor agent, and `-ModeloEsceptico`
+   the one that judges. Don't make them the same: whoever judges must not share the blind
+   spots of whoever did the work.
 
-2. **Open a new session** of Claude Code in the project. Sessions already
-   open won't load the new agents or commands.
+   It copies `harness/{hooks,agents,skills,commands}` to `~/.claude/` or to `~/.zcode/`,
+   and `profiles/<perfil>/` to `<project>/.claude/`. It also adds `.harness/` to the
+   project's `.gitignore`. For ZCode it additionally rewrites the CLI path in commands and
+   skills and adapts the agents (tool names and model).
+
+   It also registers the two hooks (`check_rules.py` and `gate_phase.py`) in the host's
+   configuration and reports what it did with each. It only adds what's missing: it
+   doesn't touch your other hooks or the rest of the file, and if it modifies it leaves a
+   backup first (`settings.json.bak-dd-mm-yyyy-HHMMSS`; in ZCode, `config.json.bak-…`). If
+   the file isn't valid JSON, it doesn't touch it and deployment fails. In ZCode it also
+   sets `hooks.enabled` to `true`: hooks come disabled by default.
+
+   With `-SinHooks` it doesn't touch the configuration: prints the block with your paths
+   for you to merge manually.
+
+2. **Open a new session** in the project, in Claude Code or in ZCode. Sessions already
+   open won't load the new agents, commands, or hooks.
 
 Profile included in this repo: `crud-api` (exercise of a notes CRUD API,
 .NET 10 + EF Core + SQLite, with build and tests via `dotnet_build`). Adopting another
@@ -328,7 +360,9 @@ each phase was in.
 
 For emergencies, if the `Stop` hook traps you and there's no other way out, open it off:
 `$env:HARNESS_STOP="off"; claude`. It's only read when opening the session, and disables the hook
-completely while it lasts.
+completely while it lasts. In ZCode: `/fase-pausa`, which leaves the phase unblocked, or set
+`hooks.enabled` to `false` in `~/.zcode/cli/config.json` and open a new session. (`HARNESS_STOP=off`
+isn't verified there: opened from the Dock, the app may not inherit the terminal's environment.)
 
 ### Findings commands, one by one
 
@@ -431,8 +465,12 @@ report distinguishes lessons with a piece from those still in debt.
 
 To see everything pending decision, across all tickets:
 
-```powershell
-python "$HOME\.claude\hooks\cli.py" hallazgos-pendientes
+> **The CLI in the examples.** ZCode (macOS and Linux): `python3 "$HOME/.zcode/hooks/cli.py"`.
+> Claude Code on Windows: `python "$HOME\.claude\hooks\cli.py"`. The blocks below show the
+> ZCode form; on Windows the interpreter and the path change.
+
+```bash
+python3 "$HOME/.zcode/hooks/cli.py" hallazgos-pendientes
 ```
 
 After approving or rejecting, commit `.claude/biblioteca/` in the project.
@@ -441,8 +479,8 @@ After approving or rejecting, commit `.claude/biblioteca/` in the project.
 
 ## How to read the report
 
-```powershell
-python "$HOME\.claude\hooks\cli.py" report [--project <path>] [--json]
+```bash
+python3 "$HOME/.zcode/hooks/cli.py" report [--project <path>] [--json]
 ```
 
 Read-only: writes nothing to the project. Looks at `.harness/tickets/` and
@@ -472,7 +510,7 @@ When you finish one, mark it with `/hallazgo-hecho`: it leaves debt.
 
 **Curation.** Lessons no plan from this clone anchored, those mentioning paths git no longer tracks, how many curation actions await your decision, when the last curation was, and how many lessons were retired. If any signal or pending item exists, suggests `/biblioteca-curar`. They're hints: see [Curate the library](#curate-the-library).
 
-**Skeptic by model.** The skeptic judges with a different Claude model than the one that ran the phase (Sonnet by default; Opus if the executor is already Sonnet; the profile can fix it with `esceptico.modelo` in `rules.json`). For each model: how many phases it judged, how many it approved and rejected, and how many **got away**: it approved them and then the manual test failed. That last number says if the model is up to it; if it grows, fix a stricter one for the project. Verdicts before this version show as `unknown`.
+**Skeptic by model.** The skeptic judges with a different model than the one that ran the phase (in Claude Code, Sonnet by default or Opus if the executor is already Sonnet; in ZCode, the one fixed at deployment; the profile can fix it with `esceptico.modelo` in `rules.json`). For each model: how many phases it judged, how many it approved and rejected, and how many **got away**: it approved them and then the manual test failed. That last number says if the model is up to it; if it grows, fix a stricter one for the project. Verdicts before this version show as `unknown`.
 
 **Findings.** How many were approved as-is, how many with edits, how many were recurrences, and how many are yours; the **proposed undecided**, with their reference (decide them with `/hallazgo-ok`, `/hallazgo-editar`, or `/hallazgo-no`), and the rejected with their reason. Many edits suggest the reflector writes poorly; many rejections, that it proposes what isn't a pattern.
 

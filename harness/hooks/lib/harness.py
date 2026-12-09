@@ -66,6 +66,7 @@ def read_current(project_root: Path) -> dict | None:
 
 # Claude Code le pone a cada comando de shell el id de la sesión que lo lanzó, y es
 # el mismo `session_id` que trae el payload de los hooks (docs/hook-payloads.md).
+# ZCode exporta la misma variable, con el mismo sentido.
 VARIABLE_SESION = "CLAUDE_CODE_SESSION_ID"
 
 

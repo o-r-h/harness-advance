@@ -1,18 +1,25 @@
-"""El escéptico juzga con un modelo de Claude distinto al que ejecutó la fase.
+"""El escéptico juzga con un modelo distinto al que ejecutó la fase.
 
 Omar (03-11-2026): solo hay Claude; Sonnet por defecto. Si el ejecutor ya es Sonnet,
 el escéptico pasa a Opus para que nunca sea el mismo modelo. El perfil puede fijarlo.
+En ZCode (08-12-2026) el modelo sale de la definición del agente, no de la invocación.
 """
+import argparse
+import contextlib
+import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "harness" / "hooks"))
 sys.path.insert(0, str(RAIZ / "tests"))
-from lib import contracts, harness  # noqa: E402
+import cli  # noqa: E402
+from lib import anfitrion, contracts, harness  # noqa: E402
 import report  # noqa: E402
 from test_cli_veredicto import REGLAS, _plan, correr  # noqa: E402
 
@@ -150,6 +157,65 @@ class TestReporteDelEsceptico(Base):
         self.assertEqual(report.agregar(self.root)["esceptico"], {})
         seccion = report.render(report.agregar(self.root)).split("\nEscéptico por modelo\n")[1]
         self.assertTrue(seccion.startswith("  Sin datos todavía."))
+
+
+class TestModeloEscepticoEnZCode(Base):
+    """En ZCode el modelo no se pasa al invocar al escéptico: sale de su definición."""
+
+    EJECUTOR = "cuenta/GLM-5.3-Flash"
+
+    def setUp(self):
+        super().setUp()
+        entorno = {k: v for k, v in os.environ.items() if k != anfitrion.VARIABLE}
+        entrada = mock.patch.dict(os.environ, {**entorno, anfitrion.VARIABLE: "zcode"})
+        entrada.start()
+        self.addCleanup(entrada.stop)
+
+    def modelo(self, instalado, ejecutor: str = EJECUTOR):
+        salida, error = io.StringIO(), io.StringIO()
+        with mock.patch.object(anfitrion, "modelo_del_esceptico_instalado",
+                               return_value=instalado), \
+                contextlib.redirect_stdout(salida), contextlib.redirect_stderr(error):
+            codigo = cli.cmd_modelo_esceptico(argparse.Namespace(
+                project=str(self.root), ejecutor=ejecutor))
+        return codigo, salida.getvalue().strip(), error.getvalue()
+
+    def test_sin_perfil_dice_con_el_que_juzga_el_esceptico_instalado(self):
+        codigo, modelo, error = self.modelo("cuenta/GLM-5.4")
+        self.assertEqual((codigo, modelo), (0, "cuenta/GLM-5.4"))
+        self.assertNotIn("Aviso", error)
+
+    def test_si_el_esceptico_hereda_no_se_afirma_un_modelo(self):
+        for instalado in ("inherit", "sonnet"):
+            with self.subTest(instalado=instalado):
+                codigo, modelo, error = self.modelo(instalado)
+                self.assertEqual((codigo, modelo), (0, "hereda la sesión"))
+                self.assertIn("hereda", error)
+
+    def test_sin_agente_instalado_no_inventa_un_modelo(self):
+        codigo, modelo, error = self.modelo(None)
+        self.assertEqual((codigo, modelo), (0, "desconocido"))
+        self.assertIn("no se encontró", error)
+
+    def test_avisa_si_juzga_con_la_misma_familia_que_el_ejecutor(self):
+        codigo, _, error = self.modelo("cuenta/GLM-5.3-Flash$max")
+        self.assertEqual(codigo, 0)
+        self.assertIn("mismo modelo", error)
+
+    def test_un_modelo_del_perfil_que_el_esceptico_no_usa_es_error_con_remedio(self):
+        # Ignorarlo haría creer que juzga un modelo que no es.
+        self.reglas(dict(REGLAS, esceptico={"modelo": "cuenta/GLM-5.4"}))
+        codigo, _, error = self.modelo("cuenta/GLM-5.3")
+        self.assertEqual(codigo, 1)
+        self.assertIn("-ModeloEsceptico cuenta/GLM-5.4", error)
+
+    def test_un_modelo_del_perfil_que_el_esceptico_si_usa_se_imprime(self):
+        self.reglas(dict(REGLAS, esceptico={"modelo": "cuenta/GLM-5.4"}))
+        self.assertEqual(self.modelo("cuenta/GLM-5.4")[:2], (0, "cuenta/GLM-5.4"))
+
+    def test_explica_como_se_invoca(self):
+        _, _, error = self.modelo("cuenta/GLM-5.4")
+        self.assertIn("--modelo-esceptico cuenta/GLM-5.4", error)
 
 
 if __name__ == "__main__":

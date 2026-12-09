@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import (biblioteca, checks, cierre as lib_cierre, contracts,
+from lib import (anfitrion, biblioteca, checks, cierre as lib_cierre, contracts,
                  curacion as lib_curacion, doctor, gitdiff,
                  hallazgos as lib_hallazgos,  # noqa: E402
                  harness, piezas as lib_piezas, plugins, prueba_asistida, prueba_manual,
@@ -117,6 +117,9 @@ def cmd_open_ticket(args) -> int:
     harness.write_current(raiz, args.ticket_id, None)
     print(f"Ticket {args.ticket_id} abierto en {carpeta}")
     _avisar_setup_de_prueba(raiz)
+    # ZCode carga los agentes del perfil de otra carpeta: su copia sigue a la fuente.
+    for mensaje in anfitrion.sincronizar_agentes(raiz):
+        print(mensaje)
     return 0
 
 
@@ -272,6 +275,14 @@ FUERA_DE_LA_HUELLA = (".harness/", ".claude/biblioteca/",
                       f".claude/agents/{prueba_asistida.AGENTE}")
 
 
+def _fuera_de_la_huella() -> tuple[str, ...]:
+    """Lo mismo, más lo que el anfitrión exija: en ZCode, `.zcode/agents/`, que son
+    copias generadas de piezas que ya están en la huella por su fuente en `.claude/`."""
+    if anfitrion.actual() == anfitrion.ZCODE:
+        return FUERA_DE_LA_HUELLA + (anfitrion.agentes_del_proyecto(anfitrion.ZCODE) + "/",)
+    return FUERA_DE_LA_HUELLA
+
+
 def _actualizar_cierre(raiz: Path, ticket_id: str, fase_id: str,
                        solo_cerrada: bool = True) -> Path | None:
     """Rearma `cierre.md` de la fase. Es una hoja derivada: si no se puede escribir
@@ -313,7 +324,7 @@ def _guardar_base(raiz: Path, carpeta_fase: Path) -> dict:
     archivo = carpeta_fase / ARCHIVO_BASE
     if not archivo.is_file():
         harness.write_json(archivo, gitdiff.base_de_fase(
-            raiz, FUERA_DE_LA_HUELLA, carpeta_fase / CARPETA_SUCIOS))
+            raiz, _fuera_de_la_huella(), carpeta_fase / CARPETA_SUCIOS))
     return harness.read_json(archivo)
 
 
@@ -332,7 +343,7 @@ def _base(carpeta_fase: Path) -> dict | None:
 
 
 def _huella(raiz: Path, base: dict | None) -> dict[str, str] | None:
-    return gitdiff.huella_cambio(raiz, FUERA_DE_LA_HUELLA, base)
+    return gitdiff.huella_cambio(raiz, _fuera_de_la_huella(), base)
 
 
 def _cambio_desde_los_checks(raiz: Path, carpeta: Path) -> str:
@@ -498,19 +509,19 @@ def cmd_record_veredicto(args) -> int:
 
 
 # Alias de modelo que acepta el subagente de Claude Code (parámetro `model`).
-MODELOS_CLAUDE = ("haiku", "sonnet", "opus", "fable")
-
-
-def _familia(modelo: str) -> str | None:
-    """`claude-sonnet-5-5[1m]` → `sonnet`; None si no nombra ninguna familia conocida."""
-    texto = modelo.lower()
-    return next((m for m in MODELOS_CLAUDE if m in texto), None)
+MODELOS_CLAUDE = anfitrion.ALIAS_CLAUDE
+# Lo que imprime `modelo-esceptico` en ZCode cuando el escéptico no fija modelo.
+HEREDA_LA_SESION = "hereda la sesión"
 
 
 def cmd_modelo_esceptico(args) -> int:
-    """Modelo con el que juzga el escéptico: el que fija el perfil o, si no, Sonnet,
-    salvo que el ejecutor ya sea Sonnet (entonces Opus): quien juzga no debe compartir
-    los puntos ciegos de quien hizo el trabajo."""
+    """Modelo con el que juzga el escéptico: quien juzga no debe compartir los puntos
+    ciegos de quien hizo el trabajo.
+
+    manda el que fija el perfil. Si no lo fija: en Claude Code juzga Sonnet (u Opus si
+    el ejecutor ya es Sonnet) y el modelo se pasa al invocar al subagente; en ZCode la
+    invocación no admite modelo, así que dice con cuál juzga el `skeptic` instalado.
+    """
     raiz = resolver_proyecto(args.project)
     reglas = harness.load_rules(raiz) if (raiz / ".claude" / "rules.json").is_file() else {}
     config = reglas.get("esceptico") if isinstance(reglas, dict) else None
@@ -518,13 +529,49 @@ def cmd_modelo_esceptico(args) -> int:
         return _error('rules.json: "esceptico" debe ser un objeto, por ejemplo '
                       '{"modelo": "opus"}')
     fijado = (config or {}).get("modelo")
+    if fijado is not None and not anfitrion.modelo_valido(fijado):
+        return _error(f"rules.json: esceptico.modelo '{fijado}' no es un alias de Claude "
+                      f"({', '.join(MODELOS_CLAUDE)}) ni proveedor/modelo")
+
+    en_zcode = anfitrion.actual() == anfitrion.ZCODE
+    instalado = anfitrion.modelo_del_esceptico_instalado() if en_zcode else None
     if fijado is not None:
-        if fijado not in MODELOS_CLAUDE:
-            return _error(f"rules.json: esceptico.modelo '{fijado}' no es uno de "
-                          f"{', '.join(MODELOS_CLAUDE)}")
-        print(fijado)
+        if en_zcode and instalado != fijado:
+            # Ignorarlo haría creer que juzga un modelo que no es.
+            return _error(f"rules.json fija esceptico.modelo '{fijado}', pero el escéptico "
+                          f"instalado juzga con "
+                          f"'{instalado or HEREDA_LA_SESION}': en ZCode el modelo sale de la "
+                          f"definición del agente. Vuelve a desplegar con "
+                          f"-ModeloEsceptico {fijado}")
+        modelo = fijado
+    elif not en_zcode:
+        modelo = "opus" if anfitrion.familia(args.ejecutor) == "sonnet" else "sonnet"
+    else:
+        # Sin agente instalado no se sabe; afirmar un alias de Claude sería falso.
+        modelo = ("desconocido" if instalado is None else
+                  HEREDA_LA_SESION if anfitrion.hereda_en_zcode(instalado) else instalado)
+    print(modelo)
+
+    if not en_zcode:
         return 0
-    print("opus" if _familia(args.ejecutor) == "sonnet" else "sonnet")
+    sys.stderr.write(
+        f"En ZCode el subagente `skeptic` toma el modelo de su definición: invócalo sin "
+        f"pasarle `model`, y registra ese valor: record-veredicto --archivo <ruta> "
+        f"--modelo-esceptico {modelo}.\n")
+    if modelo == "desconocido":
+        sys.stderr.write("Aviso: no se encontró el agente `skeptic` instalado junto al CLI, "
+                         "así que no se puede decir con qué modelo juzga. Vuelve a correr "
+                         "el despliegue del harness.\n")
+    elif modelo == HEREDA_LA_SESION:
+        sys.stderr.write(
+            "Aviso: el escéptico hereda el modelo de la sesión, así que puede juzgar con "
+            "el mismo modelo que ejecutó. Para fijar otro, vuelve a desplegar con "
+            "-ModeloEsceptico <proveedor/modelo>.\n")
+    elif anfitrion.familia(modelo) == anfitrion.familia(args.ejecutor):
+        sys.stderr.write(
+            f"Aviso: el escéptico juzga con el mismo modelo que ejecutó la fase "
+            f"({anfitrion.familia(modelo)}): quien juzga no debe compartir sus puntos "
+            f"ciegos.\n")
     return 0
 
 
@@ -1235,7 +1282,7 @@ def construir_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_record_veredicto)
 
     p = sub.add_parser("modelo-esceptico",
-                       help="Con qué modelo de Claude debe juzgar el escéptico")
+                       help="Con qué modelo debe juzgar el escéptico")
     p.add_argument("--project")
     p.add_argument("--ejecutor", required=True,
                    help="modelo del que ejecutó la fase, o 'desconocido'")
@@ -1263,7 +1310,8 @@ def construir_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("doctor", help="Diagnóstico de solo lectura de la instalación "
                                       "y del proyecto")
     p.add_argument("--project")
-    p.add_argument("--settings", help="settings.json a revisar (por defecto, el global)")
+    p.add_argument("--settings",
+                   help="configuración de hooks a revisar (por defecto, la global del anfitrión)")
     p.add_argument("--fuente", help="carpeta del harness: compara lo instalado con ella")
     p.set_defaults(func=cmd_doctor)
 

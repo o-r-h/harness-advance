@@ -1,14 +1,14 @@
 """Configuración de la prueba asistida del proyecto: qué navegador y qué base usa el probador.
 
 Vive en <proyecto>/.claude/prueba_asistida.json y la escribe `setup-prueba`. Ningún
-perfil la trae: deploy.ps1 copia el perfil con -Force y la pisaría. Los nombres de
+perfil la trae: el despliegue copia el perfil sin borrar y la pisaría. Los nombres de
 servidor y de herramienta son del proyecto; el harness genérico no conoce ninguno.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from . import contracts, harness
+from . import anfitrion, contracts, harness
 
 ARCHIVO = "prueba_asistida.json"
 AGENTE = "probador.md"
@@ -44,12 +44,13 @@ def prohibidas(config: dict | None) -> list[str]:
 
 
 def ruta_agente(raiz: Path) -> Path:
-    """El probador del proyecto: Claude Code lo prefiere al global del mismo nombre."""
-    return Path(raiz) / ".claude" / "agents" / AGENTE
+    """El probador del proyecto, en la carpeta de agentes que el anfitrión prefiere a la
+    global del mismo nombre."""
+    return Path(raiz) / anfitrion.agentes_del_proyecto() / AGENTE
 
 
 def ruta_generico() -> Path:
-    """El probador genérico, hermano de hooks/ tanto en el repo como en ~/.claude."""
+    """El probador genérico, hermano de hooks/ tanto en el repo como instalado."""
     return Path(__file__).resolve().parents[2] / "agents" / AGENTE
 
 
@@ -82,7 +83,7 @@ def sincronizar_agente(raiz: Path, config: dict | None) -> str | None:
     """Deja el probador del proyecto de acuerdo con las prohibidas; dice qué hizo, o None.
 
     Las prohibidas del JSON son una instrucción; en disallowedTools son un bloqueo. El
-    archivo vive en el proyecto porque el deploy pisa el probador global con -Force.
+    archivo vive en el proyecto porque el despliegue pisa el probador global.
     Un probador del proyecto sin la marca es del humano: no se toca.
     """
     extra = prohibidas(config)
@@ -108,7 +109,7 @@ def sincronizar_agente(raiz: Path, config: dict | None) -> str | None:
     archivo.parent.mkdir(parents=True, exist_ok=True)
     archivo.write_text(esperado, encoding="utf-8")
     return (f"Bloqueo técnico: {archivo} le quita al probador {', '.join(extra)}. "
-            f"Vale desde la próxima sesión de Claude Code.")
+            f"Vale desde la próxima sesión.")
 
 
 def resumen(config: dict) -> str:

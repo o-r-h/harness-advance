@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import contracts, harness, state  # noqa: E402
+from lib import anfitrion, contracts, harness, state  # noqa: E402
 
 BLOQUEANTES = contracts.ESTADOS_EN_CICLO
 
@@ -47,7 +47,7 @@ def _subagente_en_vuelo(payload: dict) -> bool:
 
 
 def _es_de_otra_sesion(actual: dict, payload: dict) -> bool:
-    """La fase la conduce otra sesión de Claude Code abierta en el mismo proyecto.
+    """La fase la conduce otra sesión del anfitrión abierta en el mismo proyecto.
 
     Quien abrió una segunda sesión para consultar algo no tiene ciclo que cerrar, y
     si corriera `run-checks` le pisaría la fase a la que sí lo tiene. Solo exime
@@ -57,6 +57,20 @@ def _es_de_otra_sesion(actual: dict, payload: dict) -> bool:
     duena, esta = actual.get("sesion"), payload.get("session_id")
     return (isinstance(duena, str) and isinstance(esta, str)
             and bool(duena) and bool(esta) and duena != esta)
+
+
+def _aviso_de_subagentes() -> str:
+    """Lo que se le suma al bloqueo donde `Stop` no ve los subagentes en vuelo.
+
+    El próximo `Stop` llega con `stop_hook_active`, así que terminar el turno ya no se
+    bloquea: es la forma de esperar en un anfitrión que corre los subagentes en segundo
+    plano. Lo que no hay que hacer es lanzar un segundo escéptico.
+    """
+    if not anfitrion.stop_no_ve_subagentes():
+        return ""
+    return ("Si el siguiente paso ya está corriendo en un subagente en segundo plano, "
+            "no lo vuelvas a lanzar: termina el turno y sigue cuando te llegue su "
+            "resultado.\n")
 
 
 def main() -> int:
@@ -104,7 +118,7 @@ def main() -> int:
         f"Si de verdad hay que detenerse aquí, escala explícitamente al humano "
         f"explicando por qué.\n"
         f"Si el humano pidió detenerse o cambió de tema, ofrécele /fase-pausa y "
-        f"termina el turno sin retomar la fase.\n")
+        f"termina el turno sin retomar la fase.\n" + _aviso_de_subagentes())
     return 2
 
 
