@@ -83,6 +83,7 @@ class TestEnRunChecks(unittest.TestCase):
             harness.write_json(harness.ticket_dir(raiz, "T-1") / "plan.json", plan)
             correr("open-ticket", "--project", tmp, "--ticket-id", "T-1", "--nroticket", "1",
                    "--desarrollador", "DEV", "--fecha", "01-01-2026", "--perfil", "p")
+            correr("aprobar-plan", "--sin-auditar", "prueba", "--project", tmp)
             correr("open-fase", "--project", tmp, "--fase", "fase_1")
             reglas["audit_comments"] = {"requerido": False, "severidad": "warning"}
             harness.write_json(raiz / ".claude" / "rules.json", reglas)

@@ -39,6 +39,7 @@ class TestRecordVeredicto(unittest.TestCase):
         correr("open-ticket", "--project", str(self.root), "--ticket-id", "ISR-110722",
                "--nroticket", "110722", "--desarrollador", "OMAR RODRIGUEZ",
                "--fecha", "28-07-2026", "--perfil", "p")
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         self.checks()
 
@@ -147,6 +148,7 @@ class TestEvidenciaAtadaAlCambio(TestRecordVeredicto):
         correr("open-ticket", "--project", str(self.root), "--ticket-id", "ISR-110722",
                "--nroticket", "110722", "--desarrollador", "OMAR RODRIGUEZ",
                "--fecha", "28-07-2026", "--perfil", "p")
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         (self.root / "codigo.txt").write_text("uno\ndos\n", encoding="utf-8")
         resultado = self.checks()
@@ -293,6 +295,7 @@ class TestBaseDeLaFase(TestEvidenciaAtadaAlCambio):
         plan = _plan(True)
         plan["fases"][0]["checks_deterministas"] = ["sin_dos"]
         harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json", plan)
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))  # el plan cambió: se aprueba de nuevo
         self.commitear()
         resultado = self.checks()
         self.assertEqual(resultado.returncode, 1, resultado.stdout + resultado.stderr)
@@ -342,6 +345,7 @@ class TestBaseDeLaFase(TestEvidenciaAtadaAlCambio):
         self.preparar()
         original = self.base()
         self.commitear()
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         self.assertEqual(self.base(), original)
 
@@ -389,6 +393,7 @@ class TestLoQueYaEstabaSinCommitear(unittest.TestCase):
         correr("open-ticket", "--project", str(self.root), "--ticket-id", "ISR-110722",
                "--nroticket", "110722", "--desarrollador", "OMAR RODRIGUEZ",
                "--fecha", "28-07-2026", "--perfil", "p")
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         self.apertura = correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
 
     def huella(self) -> list[str]:
@@ -434,6 +439,7 @@ class TestLoQueYaEstabaSinCommitear(unittest.TestCase):
         plan = _plan(True)
         plan["fases"][0]["checks_deterministas"] = ["sin_anterior"]
         harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json", plan)
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))  # el plan cambió: se aprueba de nuevo
         (self.root / "codigo.txt").write_text("uno\nfase anterior\nesta fase\n",
                                               encoding="utf-8")
         # huella() exige que run-checks salga con 0: la línea vieja no disparó la regla.

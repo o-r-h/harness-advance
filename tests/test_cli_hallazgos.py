@@ -51,6 +51,7 @@ class Base(unittest.TestCase):
         self.p = ["--project", str(self.root)]
         correr("open-ticket", *self.p, "--ticket-id", TICKET, "--nroticket", "110722",
                "--desarrollador", "OMAR RODRIGUEZ", "--fecha", "28-07-2026", "--perfil", "p")
+        correr("aprobar-plan", "--sin-auditar", "prueba", *self.p)
         correr("open-fase", *self.p, "--fase", "fase_1")
         if cerrar:
             state.aprobar_fase(self.root, TICKET, "fase_1")
@@ -176,6 +177,7 @@ class TestRecordHallazgosDeFaseAnterior(Base):
 
     def test_registra_en_la_fase_indicada_aunque_no_sea_la_activa(self):
         self.preparar()
+        correr("aprobar-plan", "--sin-auditar", "prueba", *self.p)
         correr("open-fase", *self.p, "--fase", "fase_2")
         resultado = self.proponer_en(TICKET, "fase_1", 2)
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
@@ -184,6 +186,7 @@ class TestRecordHallazgosDeFaseAnterior(Base):
 
     def test_la_fase_indicada_debe_estar_cerrada(self):
         self.preparar()
+        correr("aprobar-plan", "--sin-auditar", "prueba", *self.p)
         correr("open-fase", *self.p, "--fase", "fase_2")
         resultado = self.proponer_en(TICKET, "fase_2")
         self.assertEqual(resultado.returncode, 1)
@@ -191,6 +194,7 @@ class TestRecordHallazgosDeFaseAnterior(Base):
 
     def test_la_propuesta_debe_ser_de_la_fase_indicada(self):
         self.preparar()
+        correr("aprobar-plan", "--sin-auditar", "prueba", *self.p)
         correr("open-fase", *self.p, "--fase", "fase_2")
         resultado = self.proponer_en(TICKET, "fase_1", fase_propuesta="fase_2")
         self.assertEqual(resultado.returncode, 1)
@@ -290,6 +294,7 @@ class TestResolverHallazgo(Base):
     def test_resuelve_fase_anterior_con_ticket_y_fase(self):
         self.preparar()
         self.proponer()
+        correr("aprobar-plan", "--sin-auditar", "prueba", *self.p)
         correr("open-fase", *self.p, "--fase", "fase_2")
         resultado = self.resolver("--ticket", TICKET, "--fase", "fase_1", "--id", "h1",
                                   "--decision", "ok")
@@ -299,6 +304,7 @@ class TestResolverHallazgo(Base):
     def test_resuelve_fase_anterior_con_referencia_completa(self):
         self.preparar()
         self.proponer()
+        correr("aprobar-plan", "--sin-auditar", "prueba", *self.p)
         correr("open-fase", *self.p, "--fase", "fase_2")
         resultado = self.resolver("--id", f"{TICKET}/fase_1/h1", "--decision", "ok")
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
@@ -313,6 +319,7 @@ class TestResolverHallazgoEntreTickets(Base):
         harness.write_json(harness.ticket_dir(self.root, self.OTRO) / "plan.json", plan)
         correr("open-ticket", *self.p, "--ticket-id", self.OTRO, "--nroticket", "2",
                "--desarrollador", "OMAR RODRIGUEZ", "--fecha", "28-07-2026", "--perfil", "p")
+        correr("aprobar-plan", "--sin-auditar", "prueba", *self.p)
         correr("open-fase", *self.p, "--fase", "fase_1")
         if cerrar:
             state.aprobar_fase(self.root, self.OTRO, "fase_1")
@@ -354,6 +361,7 @@ class TestResolverHallazgoEntreTickets(Base):
     def test_fase_sin_ticket_que_no_es_la_activa_falla(self):
         self.preparar()
         self.proponer(1)
+        correr("aprobar-plan", "--sin-auditar", "prueba", *self.p)
         correr("open-fase", *self.p, "--fase", "fase_2")
         resultado = self.resolver("--fase", "fase_1", "--id", "h1", "--decision", "ok")
         self.assertEqual(resultado.returncode, 1)
@@ -468,6 +476,7 @@ class TestReincidencia(Base):
         self.preparar()
         self.proponer(1)
         self.resolver("--id", "h1", "--decision", "ok")
+        correr("aprobar-plan", "--sin-auditar", "prueba", *self.p)
         correr("open-fase", *self.p, "--fase", "fase_2")
         state.aprobar_fase(self.root, TICKET, "fase_2")
 
@@ -640,6 +649,7 @@ class TestOrdenYErroresDeEscritura(Base):
         self.preparar()
         self.proponer(1)
         self.resolver("--id", "h1", "--decision", "ok")
+        correr("aprobar-plan", "--sin-auditar", "prueba", *self.p)
         correr("open-fase", *self.p, "--fase", "fase_2")
         state.aprobar_fase(self.root, TICKET, "fase_2")
         ruta = self.root / "propuesta2.json"

@@ -144,6 +144,7 @@ class ConFase(ConProyecto):
                            "herramientas_permitidas": ["edit"], "depende_de": []}]}
         self.abrir_ticket()
         harness.write_json(harness.ticket_dir(self.root, "T-1") / "plan.json", plan)
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         state.set_estado(self.root, "T-1", "fase_1", "esperando_humano")
 

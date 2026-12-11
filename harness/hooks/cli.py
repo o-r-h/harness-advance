@@ -18,7 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import (anfitrion, biblioteca, checks, cierre as lib_cierre, contracts,
                  curacion as lib_curacion, doctor, gitdiff,
                  hallazgos as lib_hallazgos,  # noqa: E402
-                 harness, piezas as lib_piezas, plugins, prueba_asistida, prueba_manual,
+                 harness, piezas as lib_piezas, plan_aprobado, plugins, prueba_asistida,
+                 anclajes, auditoria_plan,
+                 prueba_manual,
                  senales, state, verificacion)
 import report  # noqa: E402
 
@@ -155,16 +157,12 @@ def cmd_open_fase(args) -> int:
                       f"con /fase-pausa o ciérrala antes de abrir '{args.fase}'")
 
     ruta_plan = harness.ticket_dir(raiz, ticket_id) / "plan.json"
-    if not ruta_plan.is_file():
-        return _error(f"falta {ruta_plan}: el planner debe emitir plan.json "
-                      f"antes de abrir una fase")
-    plan = harness.read_json(ruta_plan)
-    con_perfil = harness.find_project_root(raiz) is not None
-    reglas = harness.load_rules(raiz) if con_perfil else None
-    agentes = harness.list_agents(raiz) if con_perfil else None
-    errores = contracts.validate_plan(plan, reglas, agentes, _requerimiento(ruta_plan))
-    if errores:
-        return _error("plan.json inválido: " + "; ".join(errores))
+    plan, _, error = _plan_del_ticket(raiz, ticket_id)
+    if plan is None:
+        return _error(error)
+    sin_aprobar = _plan_sin_aprobar(raiz, ticket_id, plan)
+    if sin_aprobar:
+        return _error(sin_aprobar)
 
     fase = next((f for f in plan["fases"] if f["id"] == args.fase), None)
     if fase is None:
@@ -203,6 +201,176 @@ def cmd_open_fase(args) -> int:
     return 0
 
 
+def _plan_del_ticket(raiz: Path, ticket_id: str) -> tuple[dict | None, dict | None, str]:
+    """(plan, reglas, error): el plan.json del ticket, ya validado contra su contrato,
+    el perfil y `ticket.md`. Con error, el plan es None."""
+    ruta_plan = harness.ticket_dir(raiz, ticket_id) / "plan.json"
+    if not ruta_plan.is_file():
+        return None, None, (f"falta {ruta_plan}: el planner debe emitir plan.json "
+                            f"antes de abrir una fase")
+    plan = harness.read_json(ruta_plan)
+    con_perfil = harness.find_project_root(raiz) is not None
+    reglas = harness.load_rules(raiz) if con_perfil else None
+    agentes = harness.list_agents(raiz) if con_perfil else None
+    errores = contracts.validate_plan(plan, reglas, agentes, _requerimiento(ruta_plan))
+    if errores:
+        return None, reglas, "plan.json inválido: " + "; ".join(errores)
+    return plan, reglas, ""
+
+
+def _plan_sin_aprobar(raiz: Path, ticket_id: str, plan: dict | None = None) -> str:
+    """"" si el plan vigente es el que aprobó el humano; si no, por qué no vale.
+
+    El plan decide qué se verifica en cada fase y si lleva prueba manual: si pudiera
+    cambiar a mitad del ticket, la verificación la fijaría quien es verificado."""
+    carpeta = harness.ticket_dir(raiz, ticket_id)
+    if plan is None:
+        plan = harness.read_json(carpeta / "plan.json")
+    situacion = plan_aprobado.estado(carpeta, plan)
+    if situacion == plan_aprobado.SIN_APROBAR:
+        return (f"el plan de '{ticket_id}' no está aprobado: ninguna fase se abre hasta "
+                f"que el humano lo revise (plan.md y 'resumen-plan') y lo apruebe con "
+                f"/plan-ok")
+    if situacion == plan_aprobado.CAMBIADO:
+        return ("plan.json cambió después de que el humano lo aprobó: lo que se "
+                "ejecutaría ya no es lo que revisó. El humano lo revisa y lo aprueba de "
+                "nuevo con /plan-ok, o plan.json vuelve a como estaba. No se gastó "
+                "ningún intento")
+    return ""
+
+
+def _anclajes_rotos(raiz: Path, ticket_id: str, plan: dict) -> list[str]:
+    """Los anclajes `verificado` que no existen, sin contar las fases ya abiertas."""
+    abiertas = {f["id"] for f in plan["fases"]
+                if state.leer_fase(raiz, ticket_id, f["id"]) is not None}
+    return anclajes.rotos(plan, raiz, omitir=abiertas)
+
+
+def _sin_anclaje(rotos: list[str]) -> str:
+    return ("; ".join(rotos) + ". 'verificado' es lo que se leyó en el código: corrige "
+            "la referencia (archivo:línea, desde la raíz del proyecto) o márcalo "
+            "'por_confirmar'")
+
+
+def _imprimir_resumen(raiz: Path, ticket_id: str, plan: dict, reglas: dict | None) -> None:
+    carpeta = harness.ticket_dir(raiz, ticket_id)
+    print(f"Plan de {ticket_id}: {len(plan['fases'])} fase(s)")
+    print("\n".join(plan_aprobado.resumen(plan, reglas,
+                                          _anclajes_rotos(raiz, ticket_id, plan))))
+    print("\n".join(auditoria_plan.lineas(carpeta, plan)))
+
+
+def _plan_activo(args) -> tuple[Path, str, dict, dict | None] | str:
+    """(raíz, ticket, plan, reglas) del ticket activo con su plan válido, o el error."""
+    raiz = resolver_proyecto(args.project)
+    activo = _leer_ticket_activo(raiz)
+    if activo is None:
+        return "no hay ticket activo: corre primero 'open-ticket'"
+    plan, reglas, error = _plan_del_ticket(raiz, activo[0])
+    return error if plan is None else (raiz, activo[0], plan, reglas)
+
+
+def cmd_resumen_plan(args) -> int:
+    """Solo lectura: lo que el plan decide en cada fase y si está aprobado."""
+    activo = _plan_activo(args)
+    if isinstance(activo, str):
+        return _error(activo)
+    raiz, ticket_id, plan, reglas = activo
+    carpeta = harness.ticket_dir(raiz, ticket_id)
+    _imprimir_resumen(raiz, ticket_id, plan, reglas)
+    situacion = plan_aprobado.estado(carpeta, plan)
+    fecha = plan_aprobado.fecha_de_la_ultima(carpeta)
+    if situacion == plan_aprobado.APROBADO:
+        print(f"Plan aprobado el {fecha}.")
+    elif situacion == plan_aprobado.CAMBIADO:
+        print(f"El plan cambió después de la aprobación del {fecha}: no vale hasta que "
+              f"el humano lo apruebe de nuevo con /plan-ok.")
+    else:
+        print("Plan sin aprobar: el humano lo aprueba con /plan-ok.")
+    return 0
+
+
+def cmd_aprobar_plan(args) -> int:
+    activo = _plan_activo(args)
+    if isinstance(activo, str):
+        return _error(activo)
+    raiz, ticket_id, plan, reglas = activo
+    carpeta = harness.ticket_dir(raiz, ticket_id)
+    if plan_aprobado.estado(carpeta, plan) == plan_aprobado.APROBADO:
+        _imprimir_resumen(raiz, ticket_id, plan, reglas)
+        print(f"El plan de {ticket_id} ya estaba aprobado, sin cambios desde entonces.")
+        return 0
+
+    motivo = (args.sin_auditar or "").strip()
+    if args.sin_auditar is not None and not motivo:
+        return _error("--sin-auditar exige el motivo: queda anotado en la aprobación")
+    rotos = _anclajes_rotos(raiz, ticket_id, plan)
+    if rotos:
+        return _error("el plan no se aprueba con anclajes inventados: " + _sin_anclaje(rotos))
+    auditoria = auditoria_plan.situacion(carpeta, plan)
+    if auditoria == auditoria_plan.SIN_AUDITAR and not motivo:
+        return _error("este plan no pasó por el auditor: nadie más que quien lo escribió "
+                      "lo revisó. Se audita con el subagente 'auditor' y 'record-auditoria'; "
+                      "si el humano decide aprobarlo así, lo dice él: /plan-ok sin-auditar "
+                      "<motivo>")
+
+    anotado = {"auditoria": auditoria,
+               "rondas_auditoria": len(auditoria_plan.rondas(carpeta))}
+    if auditoria == auditoria_plan.SIN_AUDITAR:
+        anotado["sin_auditar_motivo"] = motivo
+    plan_aprobado.aprobar(carpeta, plan, _hoy(), **anotado)
+    _imprimir_resumen(raiz, ticket_id, plan, reglas)
+    print(f"Plan de {ticket_id} aprobado. Queda congelado: si plan.json cambia, hay "
+          f"que aprobarlo de nuevo. Ya se puede abrir una fase con /fase fase_N.")
+    return 0
+
+
+def cmd_record_auditoria(args) -> int:
+    """Registra lo que dijo el auditor del plan tal como está. El ir y venir con el
+    planner tiene tope: al llegar, lo que quede sin resolver lo decide el humano."""
+    activo = _plan_activo(args)
+    if isinstance(activo, str):
+        return _error(activo)
+    raiz, ticket_id, plan, _ = activo
+    carpeta = harness.ticket_dir(raiz, ticket_id)
+    datos = harness.read_json(Path(args.archivo))
+    errores = contracts.validate_auditoria_plan(datos, plan)
+    if errores:
+        return _error("auditoria_plan inválido: " + "; ".join(errores))
+    if datos["ticket_id"] != ticket_id:
+        return _error(f"la auditoría es del ticket '{datos['ticket_id']}' y el ticket "
+                      f"activo es '{ticket_id}'")
+    previa = auditoria_plan.de_este_plan(carpeta, plan)
+    if previa is not None:
+        return _error(f"este plan ya se auditó (ronda {previa.get('ronda', '?')}): el "
+                      f"mismo plan no se audita dos veces. Si tiene objeciones, se "
+                      f"corrige el plan o las decide el humano")
+    tope = auditoria_plan.MAX_RONDAS
+    if auditoria_plan.en_este_ciclo(carpeta) >= tope:
+        return _error(f"tope de {tope} rondas de auditoría alcanzado: el plan ya no "
+                      f"vuelve al auditor. Lo decide el humano, con 'resumen-plan' "
+                      f"delante")
+
+    ronda = auditoria_plan.registrar(carpeta, plan, datos, _hoy())
+    cabecera = f"Auditoría del plan, ronda {ronda['ronda']} de {tope}"
+    if ronda["aprobado"]:
+        print(f"{cabecera}: sin objeciones. Muéstrale el plan al humano con "
+              f"'resumen-plan'; lo aprueba él.")
+        return 0
+    cuantas = len(ronda["objeciones"])
+    print(f"{cabecera}: {cuantas} objeci{'ón' if cuantas == 1 else 'ones'}:")
+    print("\n".join(auditoria_plan.lineas_de_objeciones(ronda)))
+    faltan = tope - ronda["ronda"]
+    if faltan:
+        print(f"Corrige el plan solo en lo que señalan, valídalo y audítalo de nuevo "
+              f"(quedan {faltan} ronda{'' if faltan == 1 else 's'}). Una objeción que no "
+              f"compartes no se discute con el auditor: se la dejas al humano.")
+    else:
+        print("Tope de rondas alcanzado: no corrijas más ni vuelvas a auditar. Las "
+              "objeciones van al humano tal cual, con 'resumen-plan'; decide él.")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     """Solo lectura: no pasa por resolver_proyecto para no inventar un proyecto."""
     lineas = doctor.revisar(Path(args.project) if args.project else Path.cwd(),
@@ -227,6 +395,10 @@ def cmd_validate(args) -> int:
         reglas = harness.load_rules(raiz) if con_perfil else None
         agentes = harness.list_agents(raiz) if con_perfil else None
         errores = validador(datos, reglas, agentes, _requerimiento(Path(args.archivo)))
+        if not errores:
+            rotos = _anclajes_rotos(raiz, datos["ticket_id"], datos)
+            if rotos:
+                errores = [_sin_anclaje(rotos)]
     else:
         errores = validador(datos)
     if errores:
@@ -371,12 +543,19 @@ def cmd_run_checks(args) -> int:
     if estado["estado"] not in EN_CICLO:
         return _error(f"la fase '{fase['id']}' está en estado '{estado['estado']}': los "
                       f"checks se corren mientras la fase está en ejecución o en corrección")
+    sin_aprobar = _plan_sin_aprobar(raiz, ticket_id)
+    if sin_aprobar:
+        return _error(sin_aprobar)
     harness.marcar_sesion(raiz)
     reglas = harness.load_rules(raiz)
 
-    pedidos = [c for c in fase.get("checks_deterministas") or [] if isinstance(c, str)]
-    resueltos, desconocidos = contracts.resolve_check_names(pedidos, reglas)
+    resueltos, sin_obligatorio, desconocidos = contracts.checks_de_la_fase(fase, reglas)
     hallazgos: list[dict] = []
+    for nombre in sin_obligatorio:
+        hallazgos.append({"id": nombre, "resultado": "error_check", "severidad": "error",
+                          "detalle": f"'{nombre}' está en checks_obligatorios de rules.json "
+                                     f"pero no existe como check ni como grupo: no se "
+                                     f"verificó"})
     for nombre in desconocidos:
         hallazgos.append({"id": nombre, "resultado": "error_check", "severidad": "error",
                           "detalle": f"'{nombre}' no existe como check ni como grupo "
@@ -489,6 +668,9 @@ def cmd_record_veredicto(args) -> int:
     if estado["estado"] == "pausada":
         return _error(f"la fase '{fase['id']}' está pausada: reanúdala con "
                       f"/fase {fase['id']}")
+    sin_aprobar = _plan_sin_aprobar(raiz, ticket_id)
+    if sin_aprobar:
+        return _error(sin_aprobar)
     # El veredicto juzga lo que pasó los checks: sin checks de este intento, o con
     # el código cambiado después, no hay sobre qué juzgar.
     if estado["estado"] != "en_verificacion":
@@ -694,6 +876,10 @@ def cmd_record_manual(args) -> int:
     if args.resultado == "fallo" and (args.paso is None or not args.observacion):
         return _error("un fallo exige --paso y --observacion: sin eso el intento "
                       "siguiente no sabe qué corregir")
+
+    sin_aprobar = _plan_sin_aprobar(raiz, ticket_id) if args.resultado == "ok" else ""
+    if sin_aprobar:
+        return _error(sin_aprobar)
 
     carpeta = harness.intento_dir(raiz, ticket_id, fase["id"], estado["intento_actual"])
     ruta_veredicto = carpeta / "veredicto.json"
@@ -1289,6 +1475,24 @@ def construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--fase", required=True)
     p.set_defaults(func=cmd_open_fase)
+
+    p = sub.add_parser("resumen-plan",
+                       help="Muestra qué decide el plan en cada fase y si está aprobado")
+    p.add_argument("--project")
+    p.set_defaults(func=cmd_resumen_plan)
+
+    p = sub.add_parser("aprobar-plan",
+                       help="El humano aprueba el plan del ticket activo; queda congelado")
+    p.add_argument("--project")
+    p.add_argument("--sin-auditar", metavar="MOTIVO",
+                   help="El humano aprueba un plan que el auditor no revisó")
+    p.set_defaults(func=cmd_aprobar_plan)
+
+    p = sub.add_parser("record-auditoria",
+                       help="Registra la auditoría del plan del ticket activo")
+    p.add_argument("--project")
+    p.add_argument("--archivo", required=True)
+    p.set_defaults(func=cmd_record_auditoria)
 
     p = sub.add_parser("validate", help="Valida un archivo contra su contrato")
     p.add_argument("--project")

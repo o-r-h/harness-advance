@@ -98,6 +98,7 @@ class TestRecordManual(unittest.TestCase):
         correr("open-ticket", "--project", str(self.root), "--ticket-id", "ISR-110722",
                "--nroticket", "110722", "--desarrollador", "OMAR RODRIGUEZ",
                "--fecha", "28-07-2026", "--perfil", "p")
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         state.set_estado(self.root, "ISR-110722", "fase_1", "esperando_humano")
         veredicto = {"fase_id": "fase_1", "intento": 1, "aprobado": False,

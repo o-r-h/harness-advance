@@ -24,6 +24,7 @@ entero antes de actuar** cuando llegues a esa situación; no las apliques de mem
 
 | Situación | Archivo |
 |---|---|
+| El plan pasó `validate` o lo acabas de corregir ("Auditar el plan") | `references/auditar-plan.md` |
 | Vas a escribir el guion de prueba o a invocar al probador | `references/guion-de-prueba.md` |
 | La fase quedó `aprobada` o `escalado` ("Al cerrar una fase") | `references/cerrar-fase.md` |
 | La fase quedó `escalado` ("Cuando una fase escala") | `references/escalar-fase.md` |
@@ -49,7 +50,24 @@ entero antes de actuar** cuando llegues a esa situación; no las apliques de mem
    una fase no mezcla stacks: si toca los dos, se parte en dos fases con `depende_de`.
 5. `CLI validate --contrato plan --archivo .harness/tickets/<id>/plan.json`
    Si falla, corrige el plan. **No abras ninguna fase con un plan inválido.** Si
-   rechaza una de las `citas`, es que no está copiada de `ticket.md`: cópiala.
+   rechaza una de las `citas`, es que no está copiada de `ticket.md`: cópiala. Si
+   rechaza un anclaje `verificado`, es que no existe: corrígelo o es `por_confirmar`.
+6. **Auditar el plan**: invoca al subagente `auditor` y registra lo que diga con
+   `CLI record-auditoria`, como indica `references/auditar-plan.md`. Mientras el
+   CLI diga que quedan rondas, corrige el plan y vuelve a auditar; cuando diga que
+   no hay objeciones o que se alcanzó el tope, sigue.
+7. `CLI resumen-plan`. Muéstrale al humano la ruta de `plan.md` y esa salida tal
+   cual: dice, por fase, qué checks corren, si lleva prueba manual y cuántos
+   reintentos tiene, avisa de las fases que se cierran sin humano o sin checks, y
+   trae lo que objetó el auditor y sigue sin resolver.
+   **Detente ahí.** El plan lo aprueba el humano con `/plan-ok`; hasta entonces el
+   CLI no abre ninguna fase. **No corras `aprobar-plan` por tu cuenta.**
+
+Desde la aprobación el plan queda congelado. Si el CLI dice que `plan.json`
+**cambió después de que el humano lo aprobó**, no sigas ni lo "arregles": dile qué
+cambió y por qué. Él lo devuelve a como estaba o lo aprueba de nuevo con `/plan-ok`. Cambiar
+el `criterio_exito`, los checks o la prueba manual de una fase para que pase es lo
+mismo que debilitar un check.
 
 ## El ciclo de una fase
 

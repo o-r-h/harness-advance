@@ -111,6 +111,29 @@ class TestProblemas(ConProyecto):
         self.assertEqual(resultado.returncode, 1)
         self.assertEqual(self.nivel_de(resultado.stdout, "sin archivo: build"), "falla")
 
+    def test_un_check_obligatorio_que_no_existe_es_falla(self):
+        harness.write_json(self.root / ".claude" / "rules.json",
+                           {"perfil": "p", "checks_obligatorios": ["no_existe"]})
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 1)
+        self.assertEqual(self.nivel_de(resultado.stdout, "checks_obligatorios"), "falla")
+        self.assertIn("no_existe", resultado.stdout)
+
+    def test_un_perfil_sin_checks_obligatorios_es_aviso(self):
+        # Sin ellos, qué se verifica en cada fase lo decide solo el plan.
+        harness.write_json(self.root / ".claude" / "rules.json", {"perfil": "p"})
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 0, resultado.stdout)
+        self.assertEqual(self.nivel_de(resultado.stdout, "checks_obligatorios"), "aviso")
+
+    def test_los_checks_obligatorios_que_existen_se_listan(self):
+        harness.write_json(self.root / ".claude" / "rules.json", {
+            "perfil": "p", "checks_obligatorios": ["reglas"], "grupos": {"reglas": ["r1"]},
+            "prohibido": [{"id": "r1", "archivos": [".js"], "patron": "x"}]})
+        resultado = self.doctor()
+        self.assertEqual(self.nivel_de(resultado.stdout, "checks obligatorios en toda fase"),
+                         "ok")
+
     def test_rules_json_roto_es_falla(self):
         (self.root / ".claude" / "rules.json").write_text("{ roto", encoding="utf-8")
         resultado = self.doctor()
@@ -155,6 +178,7 @@ class TestProblemas(ConProyecto):
         correr("open-ticket", "--project", str(self.root), "--ticket-id", "T-1",
                "--nroticket", "1", "--desarrollador", "DEV", "--fecha", "01-01-2026",
                "--perfil", "p")
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         self.assertIn("T-1/fase_1: en_ejecucion, intento 1/3", self.doctor().stdout)
 

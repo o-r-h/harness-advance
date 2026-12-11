@@ -78,9 +78,11 @@ class TestEnElCli(unittest.TestCase):
 
     def test_open_fase_no_abre_con_una_cita_inventada_y_si_con_una_textual(self):
         self.validar(["dejar la ventana abierta"])
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         rechazo = correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         self.assertEqual(rechazo.returncode, 1)
         self.validar(["no cerrar la ventana"])
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         abierta = correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         self.assertEqual(abierta.returncode, 0, abierta.stderr)
         self.assertIn("ticket.md", abierta.stdout)

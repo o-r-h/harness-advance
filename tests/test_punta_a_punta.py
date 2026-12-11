@@ -123,6 +123,7 @@ class CicloCompleto(unittest.TestCase):
                  "--desarrollador", "OMAR RODRIGUEZ", "--fecha", "02-11-2026",
                  "--perfil", PERFIL)
         self.planner(t, max_reintentos=3)
+        self.cli("aprobar-plan", "--sin-auditar", "prueba")
         self.assertIn("intento 1/3", self.cli("open-fase", "--fase", "fase_1").stdout)
         self.assertEqual(self.hook_stop().returncode, 2, "el turno no cierra a mitad de fase")
 
@@ -145,6 +146,7 @@ class CicloCompleto(unittest.TestCase):
                  "--perfil", PERFIL, codigo=1)
         self.cli("pausar-fase", "--motivo", "almuerzo")
         self.assertEqual(self.hook_stop().returncode, 0)
+        self.cli("aprobar-plan", "--sin-auditar", "prueba")
         self.cli("open-fase", "--fase", "fase_1")
         self.assertEqual((self.fase(t)["estado"], self.fase(t)["intento_actual"]),
                          ("en_verificacion", 2))
@@ -206,6 +208,7 @@ class CicloCompleto(unittest.TestCase):
                  "--desarrollador", "OMAR RODRIGUEZ", "--fecha", "02-11-2026",
                  "--perfil", PERFIL)
         self.planner(t, max_reintentos=1)
+        self.cli("aprobar-plan", "--sin-auditar", "prueba")
         self.cli("open-fase", "--fase", "fase_1")
         self.ejecutor("otro.txt", "TODO: terminar\n")
         self.assertIn("escalado", self.cli("run-checks", codigo=1).stdout)
@@ -296,6 +299,7 @@ class CicloCompleto(unittest.TestCase):
                  "--desarrollador", "OMAR RODRIGUEZ", "--fecha", "03-11-2026",
                  "--perfil", PERFIL)
         self.planner("ISR-60", max_reintentos=3)
+        self.cli("aprobar-plan", "--sin-auditar", "prueba")
         self.cli("open-fase", "--fase", "fase_1")
         state.aprobar_fase(self.root, "ISR-60", "fase_1")
         fallo = self.cli("record-hallazgos", "--archivo",

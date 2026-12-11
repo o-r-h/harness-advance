@@ -94,7 +94,7 @@ class TestDeployPyEnZCode(ConCasa):
         self.assertTrue(f"model: {ESCEPTICO}\n" in esceptico, esceptico[:200])
         self.assertTrue("Grep" not in esceptico, esceptico[:200])
         # Los agentes que ayudan siguen el modelo de la sesión: solo el juez es otro.
-        for nombre in ("reflector", "curador", "probador"):
+        for nombre in ("reflector", "curador", "probador", "auditor"):
             fuente = self._leer(RAIZ / "harness" / "agents" / f"{nombre}.md")
             instalado = self._leer(agentes / f"{nombre}.md")
             self.assertEqual(_campo(instalado, "model"), _campo(fuente, "model"), nombre)

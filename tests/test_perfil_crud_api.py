@@ -85,6 +85,14 @@ class TestReglasDelPerfil(unittest.TestCase):
         self.assertTrue(rx.search("nota.Id = Guid.NewGuid();"))
         self.assertIsNone(rx.search('var etiqueta = "guid-fijo-de-ejemplo";'))
 
+    def test_el_perfil_exige_sus_reglas_y_el_build_en_toda_fase(self):
+        obligatorios = contracts.checks_obligatorios(self.rules)
+        resueltos, desconocidos = contracts.resolve_check_names(obligatorios, self.rules)
+        self.assertEqual(desconocidos, [])
+        for check in ("no_sql_exec", "no_credenciales", "no_new_deps", "dotnet_build"):
+            with self.subTest(check=check):
+                self.assertIn(check, resueltos)
+
     def test_no_new_deps_vigila_los_csproj_y_detecta_package_reference(self):
         vigilados = {v.lower() for v in self.rules["no_new_deps"]["vigilar"]}
         self.assertTrue(any(v.endswith(".csproj") for v in vigilados))

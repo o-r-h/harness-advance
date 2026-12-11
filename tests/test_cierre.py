@@ -68,6 +68,7 @@ class Base(unittest.TestCase):
                        "prueba_manual": {"requerida": manual},
                        "herramientas_permitidas": ["edit"], "agente_ejecutor": "agent-x",
                        "max_reintentos": max_reintentos, "depende_de": []}]})
+        self.cli("aprobar-plan", "--sin-auditar", "prueba")
         self.cli("open-fase", "--fase", "fase_1")
 
     def ejecutor(self, archivo: str, contenido: str) -> None:

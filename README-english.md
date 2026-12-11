@@ -85,7 +85,9 @@ DA1–DA9) and the spec, decisions D10–D13 and sections §6.6, §10 and §10.1
 ```mermaid
 flowchart TD
     A["/ticket-abrir"] --> P["task-planner: plan.md + plan.json<br/>(reads the library)"]
-    P --> F["/fase fase_N"]
+    P --> U["auditor: reviews the plan without the planner's history<br/>(max. 3 fix rounds)"]
+    U --> O["/plan-ok<br/>— the human approves the plan —"]
+    O --> F["/fase fase_N"]
     F --> E["Profile executor<br/>(PostToolUse hook validates every file)"]
     E --> C{"run-checks"}
     C -- "fail" --> E
@@ -341,6 +343,7 @@ see [Create a new project profile](docs/tecnico.md#crear-el-perfil-de-un-proyect
 | `/harness-doctor` | Checks, without changing anything, whether the harness and the project are installed correctly: Python, git, registered hooks, profile, declared checks, assisted test and the active phase. Each failure comes with its fix |
 | `/ticket-abrir <requirement or .md path>` | Start a ticket: asks for number, developer, and date, and generates the plan |
 | `/fase fase_N` | Run a phase's full cycle; ends at the manual test script |
+| `/plan-ok [sin-auditar <reason>]` | Approve the ticket's plan, after reading `plan.md` and the summary the agent shows (per phase: checks, manual test and retries, flagging phases that close without a human or without checks, plus the auditor's unresolved objections). No phase opens without it. If the plan changes afterwards, it must be approved again. `sin-auditar <reason>` approves a plan the auditor did not review; only you decide that |
 | `/fase-pausa ["<reason>"]` | Pause the active phase to discuss something else or end the day. Resumes with `/fase fase_N` without spending an attempt. If you opened another ticket meanwhile, reopen it first with the same id and its `ticket_context.json` data, without replanning |
 | `/fase-ok` | Manual test passed. Closes the phase and calls the reflector |
 | `/fase-fallo <step> "<what happened>"` | Manual test failed at that step; starts the next attempt |
@@ -538,6 +541,11 @@ Debt
 | CLI Message | What happened |
 |---|---|
 | `N check(s) no pudieron correr: …` (exit 3) | A check crashed or was missing something it needs to run (the compiler, its `.py`, the phase base). It is not a code failure: no attempt is spent and the phase does not advance. Fix what was missing and run `run-checks` again; if that is not possible, you decide to go on without that verification with `run-checks --aceptar-sin-verificar "<reason>"` (it is recorded and the skeptic sees it) |
+| `el plan de '…' no está aprobado` | Nobody approved the plan yet, or the ticket was opened before this version. Read it and run `/plan-ok` |
+| `este plan no pasó por el auditor` | The plan changed after the audit, or was never audited (a ticket opened before this version). Ask the agent to audit it, or approve it yourself with `/plan-ok sin-auditar <reason>` |
+| `el anclaje '…' está marcado 'verificado' pero …` | The plan cites as read a file or line that does not exist. The planner fixes the reference or marks it `por_confirmar` |
+| `tope de 3 rondas de auditoría alcanzado` | The planner and the auditor did not converge. Read the objections in the summary and decide: `/plan-ok`, ask for a specific change, or drop the plan |
+| `plan.json cambió después de que el humano lo aprobó` | The plan is no longer the one you approved (another success criterion, other checks, no manual test). No attempt is spent. If the change is yours or you accept it, `/plan-ok` again; otherwise put `plan.json` back as it was |
 | `el código cambió después de 'run-checks': <files>` | Code changed between the checks and the skeptic's verdict. Run the checks and the skeptic again; no attempt is spent |
 | `el código cambió después de la verificación: <files>` | `/fase-ok` on code that differs from what was verified. If the change does not matter, repeat `/fase-ok --aceptar-cambio "<reason>"` (it is recorded); if it does, use `/fase-fallo` |
 | `el veredicto se registra en 'en_verificacion'…` | A verdict was recorded without a clean `run-checks` in this attempt |

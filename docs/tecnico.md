@@ -145,16 +145,19 @@ aceptan `--project <ruta>`; si no se indica, se usa el proyecto del directorio a
 | Subcomando | Qué hace |
 |---|---|
 | `open-ticket --ticket-id --nroticket --desarrollador --fecha DD-MM-YYYY --perfil` | Crea el ticket y fija `ticket_context.json`. Se rechaza si la fase activa está corriendo, incluso con el mismo id. Avisa, sin bloquear, si falta o es inválido `.claude/prueba_asistida.json`. En ZCode, regenera en `.zcode/agents/` los agentes del perfil |
-| `open-fase --fase fase_N` | Abre una fase, o reanuda una `pausada` sin gastar intento. Rechaza la apertura si una fase de `depende_de` no está aprobada, o si otra fase está corriendo (hay que pausarla o cerrarla). Valida el plan, incluidas las `citas` contra `ticket.md`, e imprime la ruta del requerimiento. La primera vez escribe `base.json` (el commit de apertura y lo que ya estaba sin commitear) e imprime la base del cambio |
+| `resumen-plan` | Solo lectura. Lo que decide el plan del ticket activo en cada fase: los checks que corren (los `checks_obligatorios` del perfil más los que pide el plan), si lleva prueba manual, los reintentos y de qué depende; avisa de las fases que se cierran sin prueba manual o sin ningún check y de los anclajes `verificado` que no existen, trae lo que dijo la auditoría (sin auditar, sin objeciones, o las objeciones sin resolver) y dice si el plan está sin aprobar, aprobado o cambiado desde la aprobación |
+| `record-auditoria --archivo` | Registra lo que dijo el `auditor` del plan del ticket activo, atado a la huella del plan que juzgó (`auditoria_plan.json`). Rechaza una auditoría que no cumple su contrato, la de otro ticket, una segunda auditoría del mismo plan y cualquiera pasado el tope de 3 rondas desde la última aprobación. Dice si hay que corregir y auditar de nuevo (y cuántas rondas quedan) o si el plan va al humano |
+| `aprobar-plan [--sin-auditar <motivo>]` | El humano aprueba el plan del ticket activo (`/plan-ok`). Valida el plan, imprime el mismo resumen y agrega a `plan_aprobado.json` la huella del plan, la fecha y qué dijo la auditoría. Se rechaza con un anclaje `verificado` que no existe, y con un plan que el auditor no revisó salvo `--sin-auditar <motivo>`, que solo decide el humano. Aprobar un plan que no cambió no agrega nada |
+| `open-fase --fase fase_N` | Abre una fase, o reanuda una `pausada` sin gastar intento. Rechaza la apertura si el plan no está aprobado o cambió desde que se aprobó. Rechaza la apertura si una fase de `depende_de` no está aprobada, o si otra fase está corriendo (hay que pausarla o cerrarla). Valida el plan, incluidas las `citas` contra `ticket.md`, e imprime la ruta del requerimiento. La primera vez escribe `base.json` (el commit de apertura y lo que ya estaba sin commitear) e imprime la base del cambio |
 | `pausar-fase [--motivo]` | Pausa la fase activa (solo desde `en_ejecucion`, `en_correccion` o `en_verificacion`) y guarda el motivo en `pausas`. No toca el intento ni el historial de fallos. En `pausada`, `record-veredicto` y `generar-prueba` se rechazan |
 | `validate --contrato <nombre> --archivo <ruta>` | Valida un JSON contra su contrato (`plan`, `checks`, `veredicto`, `fase_state`, `ticket_context`, `hallazgos`, `prueba_asistida`). Con `plan`, si junto al archivo hay un `ticket.md`, cada cita de `fases[].citas` tiene que aparecer textual en él |
-| `run-checks [--aceptar-sin-verificar <motivo>]` | Corre los checks de la fase y escribe `checks.json`. Con errores bloqueantes registra el fallo (origen `check`), suma el intento o escala, y sale con 1. Si ninguno falló pero alguno no pudo correr (`error_check`), el resultado es `no_verificado` y sale con 3, sin gastar intento ni avanzar, salvo que el humano pase `--aceptar-sin-verificar` con su motivo, que queda en `sin_verificar_aceptado`. Si no, deja la fase en `en_verificacion`. Guarda en `checks.json` la `huella_cambio` (los archivos del cambio de la fase, medido contra `base.json`, y el sha256 de cada uno) y el `base_commit`, y agrega un `warning` `verificacion_tocada` por cada pieza de verificación que la fase tocó sin que el plan la nombre |
-| `record-veredicto --archivo [--modelo-esceptico]` | Registra el veredicto del escéptico; si rechaza, incrementa el intento. Solo en `en_verificacion` y con el `checks.json` del intento; si el código cambió desde `run-checks` lo rechaza nombrando los archivos, sin gastar intento. `--modelo-esceptico` guarda en `juicio_esceptico.modelo` qué modelo juzgó |
+| `run-checks [--aceptar-sin-verificar <motivo>]` | Corre los checks de la fase —los `checks_obligatorios` del perfil y los `checks_deterministas` del plan, cada uno una vez— y escribe `checks.json`. Se rechaza, sin gastar intento, si el plan cambió desde que se aprobó. Con errores bloqueantes registra el fallo (origen `check`), suma el intento o escala, y sale con 1. Si ninguno falló pero alguno no pudo correr (`error_check`), el resultado es `no_verificado` y sale con 3, sin gastar intento ni avanzar, salvo que el humano pase `--aceptar-sin-verificar` con su motivo, que queda en `sin_verificar_aceptado`. Si no, deja la fase en `en_verificacion`. Guarda en `checks.json` la `huella_cambio` (los archivos del cambio de la fase, medido contra `base.json`, y el sha256 de cada uno) y el `base_commit`, y agrega un `warning` `verificacion_tocada` por cada pieza de verificación que la fase tocó sin que el plan la nombre |
+| `record-veredicto --archivo [--modelo-esceptico]` | Registra el veredicto del escéptico; si rechaza, incrementa el intento. Se rechaza si el plan cambió desde que se aprobó. Solo en `en_verificacion` y con el `checks.json` del intento; si el código cambió desde `run-checks` lo rechaza nombrando los archivos, sin gastar intento. `--modelo-esceptico` guarda en `juicio_esceptico.modelo` qué modelo juzgó |
 | `modelo-esceptico --ejecutor <modelo\|desconocido>` | Imprime con qué modelo debe juzgar el escéptico, para que quien juzga no comparta los puntos ciegos de quien hizo el trabajo. Manda `esceptico.modelo` de `rules.json` (un alias de Claude o `proveedor/modelo`). Sin él: en Claude Code, `sonnet`, salvo que el ejecutor ya sea Sonnet (entonces `opus`); en ZCode, el `model:` del `skeptic` instalado, porque la invocación no admite modelo. En ZCode avisa si el escéptico hereda el de la sesión o juzga con la misma familia que el ejecutor, y es un error con remedio si el perfil fija un modelo que el instalado no usa |
 | `generar-prueba --pasos-json` | Valida los pasos (`paso`, `esperado`, `quien` = `agente`\|`humano`; un `agente` lleva `esperado`; un `humano` explícito lleva `motivo`; sin `quien` es `humano`), escribe `prueba_manual.md` y `prueba_pasos.json`, y cuenta los pasos del probador. Avisa, sin rechazar, si hay pasos `agente` y falta el setup, el setup es inválido, o `prueba_asistida.json` dice `"navegador": null` (el probador corre entonces solo los de consulta o API) |
 | `setup-prueba [--navegador <s> \| --sin-navegador] [--base <s> \| --sin-base] [--ambiente] [--prohibida <h>]...` | Sin opciones, muestra la configuración de la prueba asistida. Con ellas, exige decidir navegador **y** base, valida y escribe `.claude/prueba_asistida.json`. `--ambiente` y `--prohibida` solo con `--base`. Rechaza un proyecto sin `.claude/rules.json` |
-| `record-manual --resultado ok\|fallo [--paso --observacion] [--aceptar-cambio <motivo>]` | Registra la prueba manual. Un `ok` se rechaza si el código cambió desde `run-checks`, salvo que el humano pase `--aceptar-cambio` con su motivo, que queda en `prueba_manual.cambio_posterior`. Un `fallo` entra siempre. Con `ok`, avisa sin rechazar si el guion tenía pasos del probador y falta `prueba_asistida.md`, o si ese reporte tiene pasos `falla` |
-| `doctor [--project] [--settings <ruta>] [--fuente <carpeta del harness>]` | Diagnóstico de solo lectura del anfitrión donde está instalado: Python, git, piezas instaladas, hooks en la configuración del anfitrión (`hooks.enabled` incluido en ZCode), perfil, checks estructurales declarados, git y `.gitignore` del proyecto, prueba asistida y fase activa. Con `--fuente`, compara lo instalado con el repositorio del harness (en ZCode, contra la fuente tal como se instala allí). En ZCode revisa además que el escéptico no herede el modelo de la sesión y que los agentes del perfil estén generados en `.zcode/agents/`. Cada línea es `ok`, `aviso` o `falla` con su remedio; sale con 1 si hay alguna `falla` |
+| `record-manual --resultado ok\|fallo [--paso --observacion] [--aceptar-cambio <motivo>]` | Registra la prueba manual. Un `ok` se rechaza si el plan cambió desde que se aprobó, o si el código cambió desde `run-checks`, salvo que el humano pase `--aceptar-cambio` con su motivo, que queda en `prueba_manual.cambio_posterior`. Un `fallo` entra siempre. Con `ok`, avisa sin rechazar si el guion tenía pasos del probador y falta `prueba_asistida.md`, o si ese reporte tiene pasos `falla` |
+| `doctor [--project] [--settings <ruta>] [--fuente <carpeta del harness>]` | Diagnóstico de solo lectura del anfitrión donde está instalado: Python, git, piezas instaladas, hooks en la configuración del anfitrión (`hooks.enabled` incluido en ZCode), perfil, checks estructurales declarados, `checks_obligatorios` (que existan; avisa si el perfil no declara ninguno), git y `.gitignore` del proyecto, prueba asistida y fase activa. Con `--fuente`, compara lo instalado con el repositorio del harness (en ZCode, contra la fuente tal como se instala allí). En ZCode revisa además que el escéptico no herede el modelo de la sesión y que los agentes del perfil estén generados en `.zcode/agents/`. Cada línea es `ok`, `aviso` o `falla` con su remedio; sale con 1 si hay alguna `falla` |
 | `record-hallazgos --archivo [--ticket --fase]` | Registra la propuesta del reflector. Solo sobre una fase `aprobada` o `escalado`; con `--ticket --fase`, sobre una fase ya cerrada |
 | `resolver-hallazgo --id <hN\|TICKET/fase_N/hN> --decision ok\|no\|editar [--texto] [--motivo] [--nueva \| --reincide <ref>]` | Resuelve un hallazgo y lo escribe en la biblioteca. `--nueva` ignora el `reincide` del reflector; `--reincide` fija la lección a la que reincide. Solo valen con `ok` o `editar`, y no juntos. Una reincidencia aprobada no crea entrada: agrega una línea `falló` a la original |
 | `hallazgo --texto [--dimension] [--componente] [--ticket --fase]` | Hallazgo humano, en la fase activa; entre tickets, en la fase de `--ticket --fase` (que debe haberse abierto) |
@@ -177,6 +180,8 @@ aceptan `--project <ruta>`; si no se indica, se usa el proyecto del directorio a
     ├── ticket.md                      el requerimiento
     ├── ticket_context.json            nroticket, desarrollador, fecha, perfil
     ├── plan.md / plan.json            el plan (humano / máquina)
+    ├── auditoria_plan.json            rondas del auditor: huella del plan juzgado y objeciones
+    ├── plan_aprobado.json             aprobaciones del plan: huella, fecha y auditoría de cada una
     └── fase_1/
         ├── fase_state.json            estado, intento_actual, max_reintentos, historial_fallos, pausas
         ├── base.json                  commit de apertura y lo que ya estaba sin commitear
@@ -268,6 +273,81 @@ Si el commit de la base ya no existe (un rebase, un clon nuevo), `run-checks` de
 commiteado desde entonces quedó sin revisar. Una fase abierta antes de que
 existiera `base.json` también se mide contra HEAD. El hook `PostToolUse` sigue
 comparando contra HEAD: es autocorrección mientras se edita, no la verificación.
+
+### El plan se aprueba y queda congelado
+
+`plan.json` decide las perillas de la verificación de cada fase: qué checks pide
+además de los obligatorios, si lleva prueba manual (`prueba_manual.requerida`) y
+cuántos reintentos tiene. Lo escribe el planner, así que no se ejecuta hasta que el
+humano lo aprueba: `aprobar-plan` (`/plan-ok`) guarda en
+`tickets/<id>/plan_aprobado.json` la huella del plan y la fecha, y `open-fase`
+rechaza un plan sin aprobar.
+
+```json
+{ "aprobaciones": [ { "sha256": "<huella del plan>", "fecha": "02-12-2026",
+                      "auditoria": "aprobada", "rondas_auditoria": 2 } ] }
+```
+
+`auditoria` es lo que el humano tenía delante al aprobar: `aprobada`,
+`con_objeciones` o `sin_auditar` (y entonces también `sin_auditar_motivo`).
+
+Vale la última aprobación, y solo para el plan tal como está. Si `plan.json` cambia
+después —un `criterio_exito` más fácil tras un rechazo, una prueba manual que
+desaparece, más reintentos—, `open-fase`, `run-checks`, `record-veredicto` y
+`record-manual --resultado ok` lo rechazan sin gastar intento, hasta que el humano lo
+apruebe de nuevo o el archivo vuelva a como estaba. Un `record-manual --resultado
+fallo` entra siempre. La lista conserva todas las aprobaciones: es la historia de
+cuántas veces cambió el plan.
+
+La huella (`harness/hooks/lib/plan_aprobado.py`) es el sha256 del contenido en forma
+canónica: reescribir el JSON con otra sangría u otro orden de claves no es un cambio.
+Un ticket abierto antes de esta versión no tiene aprobación ni auditoría: se aprueba
+una vez con `/plan-ok sin-auditar <motivo>` y sigue.
+
+### El plan se audita antes de llegar al humano
+
+Dos controles, uno barato y uno caro, antes de `/plan-ok`:
+
+**Los anclajes `verificado` existen.** `verificado` quiere decir "lo leí en el
+código". `harness/hooks/lib/anclajes.py` comprueba cada uno: `ref` es
+`archivo[:línea[-línea]]` desde la raíz del proyecto, el archivo tiene que existir y
+tener esa línea. Lo revisan `validate --contrato plan`, `resumen-plan` y
+`aprobar-plan`. No se revisan los anclajes `por_confirmar` ni los de una fase que ya
+se abrió: su código ya cambió. Que exista no prueba que diga lo que el plan supone;
+eso es del auditor.
+
+**Un auditor sin el historial del planner.** El subagente `auditor`
+(`harness/agents/auditor.md`, solo lectura) recibe rutas —`ticket.md`, `plan.json`,
+`plan.md`, `rules.json`, la raíz del proyecto— y nunca la conversación ni el
+razonamiento de quien planificó. Devuelve objeciones con evidencia:
+
+```json
+{ "ticket_id": "TK-1042", "aprobado": false, "objeciones": [
+  { "fase_id": "fase_1", "tipo": "requerimiento_sin_cubrir",
+    "detalle": "Ninguna fase muestra el mensaje de error del campo vacío",
+    "evidencia": "ticket.md: \"Si se guarda vacío mostrar…\"" } ] }
+```
+
+`tipo` es uno de `requerimiento_sin_cubrir`, `fuera_de_alcance`,
+`criterio_no_verificable`, `anclaje_no_sostiene`, `supuesto_sin_marcar`,
+`verificacion_insuficiente` u `orden_de_fases`; `fase_id` es una fase del plan o
+`plan`. Aprueba solo con la lista vacía.
+
+`record-auditoria` guarda cada ronda en `tickets/<id>/auditoria_plan.json` con la
+huella del plan que juzgó (`harness/hooks/lib/auditoria_plan.py`). De ahí salen tres
+reglas que no dependen de ningún prompt:
+
+- **Un plan que cambia vuelve a estar sin auditar**: la ronda vale para su huella.
+- **El mismo plan no se audita dos veces**: repetir hasta que apruebe no es auditar.
+- **El ir y venir tiene tope**: 3 rondas (`MAX_RONDAS`) desde la última aprobación
+  del humano. Al llegar, el planner deja de corregir y las objeciones que queden van
+  al humano en `resumen-plan`.
+
+El auditor no aprueba el plan: lo aprueba el humano, que puede hacerlo con objeciones
+sin resolver (queda `"auditoria": "con_objeciones"`). Lo que `aprobar-plan` no acepta
+es un plan que nadie auditó, salvo que el humano lo diga con
+`/plan-ok sin-auditar <motivo>`; es lo que necesita, una vez, un ticket abierto antes
+de esta versión.
 
 ### El requerimiento va por referencia
 
@@ -439,10 +519,17 @@ profiles/<perfil>/
   "no_new_deps": { "vigilar": ["package.json"], "severidad": "error",
                    "mensaje": "Ninguna dependencia nueva sin aprobación" },
   "checks_estructurales": ["mi_build"],
+  "checks_obligatorios": ["sintaxis_web", "mi_build"],
   "grupos": { "sintaxis_web": ["no_fetch"] },
   "esceptico": { "modelo": "opus" }
 }
 ```
+
+`checks_obligatorios` lista los checks o grupos que corren en **toda** fase. El plan
+los elige el mismo modelo cuyo trabajo se verifica, así que solo puede agregar checks
+(`checks_deterministas`), nunca quitar uno de estos. Un nombre que no existe es un
+`error_check` en `run-checks` y una `falla` en `doctor`, que también avisa si el
+perfil no declara ninguno.
 
 `esceptico.modelo` es opcional y fija el modelo del escéptico para el proyecto: un
 alias de Claude (`haiku`, `sonnet`, `opus` o `fable`) o `proveedor/modelo`, con el
@@ -658,7 +745,7 @@ Documentos de diseño:
 
 ```
 ├── harness/                  harness genérico → ~/.claude/ (Claude Code) o ~/.zcode/ (ZCode)
-│   ├── agents/               skeptic.md, reflector.md, curador.md, probador.md
+│   ├── agents/               skeptic.md, auditor.md, reflector.md, curador.md, probador.md
 │   ├── commands/             los /comandos: /ticket-abrir, /fase…, /harness-setup, /harness-doctor
 │   ├── hooks/                check_rules.py (PostToolUse), gate_phase.py (Stop), cli.py, report.py
 │   │   └── lib/              estado, contratos, checks, doctor y anfitrion.py

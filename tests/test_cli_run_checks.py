@@ -55,10 +55,18 @@ class TestRunChecks(unittest.TestCase):
         correr("open-ticket", "--project", str(self.root), "--ticket-id", "ISR-110722",
                "--nroticket", "110722", "--desarrollador", "OMAR RODRIGUEZ",
                "--fecha", "28-07-2026", "--perfil", "perfil-demo")
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def reescribir_plan(self, plan: dict) -> None:
+        """El plan cambia con la fase abierta y el humano lo vuelve a aprobar: sin
+        eso, el plan dejaría de valer."""
+        harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json", plan)
+        aprobado = correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
+        assert aprobado.returncode == 0, aprobado.stderr
 
     def leer_checks(self) -> dict:
         return harness.read_json(
@@ -109,7 +117,7 @@ class TestRunChecks(unittest.TestCase):
         harness.write_json(self.root / ".claude" / "rules.json", reglas)
         plan = json.loads(json.dumps(PLAN))
         plan["fases"][0]["checks_deterministas"] = list(checks)
-        harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json", plan)
+        self.reescribir_plan(plan)
         (self.root / "frm.js").write_text("var a = 1;\nvar b = 2;\n", encoding="utf-8")
 
     def test_un_check_que_no_corrio_deja_el_agregado_en_no_verificado_y_exit_3(self):
@@ -176,6 +184,64 @@ class TestRunChecks(unittest.TestCase):
                            "--contrato", "checks", "--archivo", str(ruta))
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
 
+    def ids_de_checks(self) -> list[str]:
+        """Los checks que corrieron, sin el aviso de que el test reescribió rules.json."""
+        return [c["id"] for c in self.leer_checks()["checks"]
+                if c["id"] != "verificacion_tocada"]
+
+    def con_obligatorios(self, obligatorios, checks_del_plan=()) -> None:
+        """El perfil exige `obligatorios` en toda fase; el plan pide `checks_del_plan`."""
+        harness.write_json(self.root / ".claude" / "rules.json",
+                           dict(REGLAS, audit_comments={"requerido": False},
+                                checks_obligatorios=list(obligatorios)))
+        plan = json.loads(json.dumps(PLAN))
+        plan["fases"][0]["checks_deterministas"] = list(checks_del_plan)
+        self.reescribir_plan(plan)
+        (self.root / "frm.js").write_text("var a = 1;\nfetch('/x');\n", encoding="utf-8")
+
+    def test_un_check_obligatorio_del_perfil_corre_aunque_el_plan_no_lo_pida(self):
+        # Qué se verifica no lo elige quien hace el plan: el plan solo agrega.
+        self.con_obligatorios(["no_fetch"])
+        resultado = correr("run-checks", "--project", str(self.root))
+        self.assertEqual(resultado.returncode, 1, resultado.stderr)
+        self.assertEqual(self.ids_de_checks(), ["no_fetch"])
+
+    def test_un_obligatorio_puede_ser_un_grupo(self):
+        self.con_obligatorios(["ie11_syntax"])
+        resultado = correr("run-checks", "--project", str(self.root))
+        self.assertEqual(resultado.returncode, 1, resultado.stderr)
+        self.assertIn("no_fetch", self.ids_de_checks())
+
+    def test_un_check_obligatorio_que_el_plan_tambien_pide_corre_una_sola_vez(self):
+        self.con_obligatorios(["no_fetch"], checks_del_plan=["ie11_syntax", "no_fetch"])
+        correr("run-checks", "--project", str(self.root))
+        self.assertEqual(self.ids_de_checks(), ["no_fetch"])
+
+    def test_un_obligatorio_que_no_existe_no_pasa_en_silencio(self):
+        self.con_obligatorios(["no_existe"])
+        resultado = correr("run-checks", "--project", str(self.root))
+        self.assertEqual(resultado.returncode, 3, resultado.stderr)
+        hallazgo = next(c for c in self.leer_checks()["checks"] if c["id"] == "no_existe")
+        self.assertEqual(hallazgo["resultado"], "error_check")
+        self.assertIn("checks_obligatorios", hallazgo["detalle"])
+
+    def test_un_check_estructural_obligatorio_corre_una_sola_vez(self):
+        destino = self.root / ".claude" / "checks"
+        destino.mkdir()
+        (destino / "siempre_falla.py").write_text(
+            "def run(project_root, archivos, ctx):\n"
+            "    return [{'id': 'siempre_falla', 'resultado': 'fallo',\n"
+            "             'severidad': 'error', 'detalle': 'falla a propósito'}]\n",
+            encoding="utf-8")
+        harness.write_json(self.root / ".claude" / "rules.json",
+                           dict(REGLAS, checks_estructurales=["siempre_falla"],
+                                checks_obligatorios=["siempre_falla"]))
+        plan = json.loads(json.dumps(PLAN))
+        plan["fases"][0]["checks_deterministas"] = ["siempre_falla"]
+        self.reescribir_plan(plan)
+        correr("run-checks", "--project", str(self.root))
+        self.assertEqual(self.ids_de_checks(), ["siempre_falla"])
+
     def test_un_check_estructural_declarado_sin_archivo_es_error_check_y_no_silencio(self):
         # El perfil lo declara y la fase lo pide, pero nadie desplegó el .py:
         # pasar en silencio haría creer que se verificó.
@@ -183,7 +249,7 @@ class TestRunChecks(unittest.TestCase):
         harness.write_json(self.root / ".claude" / "rules.json", reglas)
         plan = json.loads(json.dumps(PLAN))
         plan["fases"][0]["checks_deterministas"] = ["designer_sync"]
-        harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json", plan)
+        self.reescribir_plan(plan)
         (self.root / "frm.js").write_text("var a = 1;\nvar b = 2;\n", encoding="utf-8")
         correr("run-checks", "--project", str(self.root))
         hallazgo = next(c for c in self.leer_checks()["checks"] if c["id"] == "designer_sync")
@@ -202,7 +268,7 @@ class TestRunChecks(unittest.TestCase):
         harness.write_json(self.root / ".claude" / "rules.json", reglas)
         plan = json.loads(json.dumps(PLAN))
         plan["fases"][0]["checks_deterministas"] = ["siempre_falla"]
-        harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json", plan)
+        self.reescribir_plan(plan)
         (self.root / "frm.js").write_text("var a = 1;\nvar b = 2;\n", encoding="utf-8")
         resultado = correr("run-checks", "--project", str(self.root))
         self.assertEqual(resultado.returncode, 1)
@@ -227,7 +293,7 @@ class TestRunChecks(unittest.TestCase):
     def test_un_fallo_en_el_ultimo_intento_escala(self):
         plan = json.loads(json.dumps(PLAN))
         plan["fases"][0]["max_reintentos"] = 1
-        harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json", plan)
+        self.reescribir_plan(plan)
         harness.write_json(harness.fase_dir(self.root, "ISR-110722", "fase_1")
                            / "fase_state.json",
                            dict(self.estado(), max_reintentos=1))

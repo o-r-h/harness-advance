@@ -22,7 +22,7 @@ Linea = tuple[str, str, str]
 HOOKS = (("PostToolUse", "check_rules.py"), ("Stop", "gate_phase.py"))
 PIEZAS = ("hooks/cli.py", "hooks/check_rules.py", "hooks/gate_phase.py",
           "agents/skeptic.md", "agents/reflector.md", "agents/curador.md",
-          "agents/probador.md", "skills/ticket-loop/SKILL.md",
+          "agents/probador.md", "agents/auditor.md", "skills/ticket-loop/SKILL.md",
           "skills/task-planner/SKILL.md", "commands/fase.md", "commands/ticket-abrir.md")
 CARPETAS = ("hooks", "agents", "skills", "commands")
 # Lo mismo que deja fuera deploy.py (NO_SE_INSTALA): no puede faltar en lo instalado.
@@ -208,6 +208,20 @@ def _proyecto(inicio: Path) -> list[Linea]:
                                             "de checks_estructurales"))
     elif declarados:
         lineas.append((OK, f"checks estructurales presentes: {', '.join(declarados)}", ""))
+
+    obligatorios = contracts.checks_obligatorios(reglas)
+    _, sin_definir = contracts.resolve_check_names(obligatorios, reglas)
+    if sin_definir:
+        lineas.append((FALLA, "checks_obligatorios nombra checks o grupos que no existen "
+                              "en rules.json: " + ", ".join(sin_definir),
+                       "corrige el nombre o quítalo de checks_obligatorios"))
+    elif obligatorios:
+        lineas.append((OK, f"checks obligatorios en toda fase: {', '.join(obligatorios)}", ""))
+    else:
+        lineas.append((AVISO, "rules.json no declara checks_obligatorios: qué se verifica "
+                              "en cada fase lo decide solo el plan",
+                       "lista en checks_obligatorios los checks o grupos que toda fase "
+                       "debe correr"))
 
     if gitdiff.huella_cambio(raiz) is None:
         lineas.append((AVISO, "el proyecto no es un repositorio git usable: los checks no "

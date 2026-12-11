@@ -54,6 +54,14 @@ Reglas que lo sostienen:
 
 - **Los contadores y el estado los escribe solo el CLI**, nunca el modelo.
 - **El agente escribe JSON y un script lo valida y lo rechaza** si no cumple el contrato.
+- **Qué se verifica no lo elige quien es verificado**: los `checks_obligatorios` del
+  perfil corren en toda fase, y el plan —que decide el resto, la prueba manual y los
+  reintentos— no se ejecuta hasta que lo apruebas con `/plan-ok`. Desde ahí queda
+  congelado: si cambia, hay que aprobarlo de nuevo.
+- **El plan lo revisa alguien que no lo escribió**: un script comprueba que cada
+  anclaje `verificado` exista, y el subagente `auditor` lee el requerimiento, el plan
+  y el código citado sin el historial del planner, y objeta con evidencia. El ir y
+  venir entre los dos tiene tope de 3 rondas; lo que quede sin resolver te llega a ti.
 - **La fase no se cierra sin la puerta humana**: el hook `Stop` impide terminar el
   turno con una fase a medio ciclo.
 - **Los reintentos tienen límite**: al agotarse, la fase pasa a `escalado` y vuelve al humano.
@@ -85,7 +93,9 @@ DA1–DA9) y la spec, decisiones D10–D13 y secciones §6.6, §10 y §10.1.
 ```mermaid
 flowchart TD
     A["/ticket-abrir"] --> P["task-planner: plan.md + plan.json<br/>(lee la biblioteca)"]
-    P --> F["/fase fase_N"]
+    P --> U["auditor: revisa el plan sin el historial del planner<br/>(máx. 3 rondas de corrección)"]
+    U --> O["/plan-ok<br/>— el humano aprueba el plan —"]
+    O --> F["/fase fase_N"]
     F --> E["Ejecutor del perfil<br/>(el hook PostToolUse valida cada archivo)"]
     E --> C{"run-checks"}
     C -- "falla" --> E
@@ -381,6 +391,7 @@ ver [Crear el perfil de un proyecto nuevo](docs/tecnico.md#crear-el-perfil-de-un
 | `/harness-setup` | Una vez por proyecto: qué navegador y qué base usa el probador (ver [Prueba asistida](#prueba-asistida)) |
 | `/harness-doctor` | Revisa, sin cambiar nada, si el harness y el proyecto están bien instalados: Python, git, hooks registrados, perfil, checks declarados, prueba asistida y la fase activa. Cada falla trae su remedio |
 | `/ticket-abrir <requerimiento o ruta .md>` | Empezar un ticket: pide número, desarrollador y fecha, y genera el plan |
+| `/plan-ok [sin-auditar <motivo>]` | Aprobar el plan del ticket, después de leer `plan.md` y el resumen que muestra el agente (por fase: checks, prueba manual y reintentos, con aviso de las fases que se cierran sin humano o sin checks, y las objeciones del auditor que sigan sin resolver). Sin esto no se abre ninguna fase. Si el plan cambia después, hay que aprobarlo de nuevo. `sin-auditar <motivo>` aprueba un plan que el auditor no revisó; lo decides solo tú |
 | `/fase fase_N` | Correr el ciclo completo de una fase; termina en el guion de prueba manual |
 | `/fase-pausa ["<motivo>"]` | Pausar la fase activa para conversar de otra cosa o cerrar el día. Se retoma con `/fase fase_N` sin gastar intento. Si entretanto abriste otro ticket, reábrelo primero con el mismo id y los datos de su `ticket_context.json`, sin replanificar |
 | `/fase-ok` | La prueba manual pasó. Cierra la fase y llama al reflector |
@@ -626,6 +637,11 @@ Deuda
 | `editar un hallazgo exige --texto …` | `/hallazgo-editar` sin la lección corregida |
 | `no hay fase activa: corre 'open-fase'` | `/hallazgo` fuera de una fase |
 | `N check(s) no pudieron correr: …` (exit 3) | Un check reventó o le faltó algo para correr (el compilador, su `.py`, la base de la fase). No es un fallo del código: no gasta intento y la fase no avanza. Arregla lo que le faltó y repite `run-checks`; si no se puede, tú decides seguir sin esa verificación con `run-checks --aceptar-sin-verificar "<motivo>"` (queda registrado y el escéptico lo ve) |
+| `el plan de '…' no está aprobado` | Nadie aprobó el plan todavía, o es un ticket abierto antes de esta versión. Léelo y corre `/plan-ok` |
+| `este plan no pasó por el auditor` | El plan cambió después de la auditoría, o nunca se auditó (un ticket abierto antes de esta versión). Pídele al agente que lo audite, o apruébalo tú con `/plan-ok sin-auditar <motivo>` |
+| `el anclaje '…' está marcado 'verificado' pero …` | El plan cita como leído un archivo o una línea que no existe. El planner corrige la referencia o lo marca `por_confirmar` |
+| `tope de 3 rondas de auditoría alcanzado` | El planner y el auditor no se pusieron de acuerdo. Lee las objeciones en el resumen y decide: `/plan-ok`, pedir un cambio concreto o descartar el plan |
+| `plan.json cambió después de que el humano lo aprobó` | El plan ya no es el que aprobaste (otro criterio de éxito, otros checks, sin prueba manual). No gasta intento. Si el cambio es tuyo o lo aceptas, `/plan-ok` de nuevo; si no, devuelve `plan.json` a como estaba |
 | `el código cambió después de 'run-checks': <archivos>` | Alguien tocó el código entre los checks y el veredicto del escéptico. Se vuelven a correr los checks y el escéptico; no gasta intento |
 | `el código cambió después de la verificación: <archivos>` | `/fase-ok` con el código distinto del que se verificó. Si el cambio no importa, repite `/fase-ok --aceptar-cambio "<motivo>"` (queda registrado); si importa, es `/fase-fallo` |
 | `el veredicto se registra en 'en_verificacion'…` | Se quiso registrar el veredicto sin un `run-checks` limpio en este intento |

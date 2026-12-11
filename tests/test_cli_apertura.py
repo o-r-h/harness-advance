@@ -16,7 +16,7 @@ PLAN = {
     "generado_por": "task-planner-v3",
     "fases": [{
         "id": "fase_1", "titulo": "Agregar campo", "pasos": ["uno"],
-        "anclajes": [{"ref": "frm.aspx.vb:412", "confianza": "verificado"}],
+        "anclajes": [{"ref": "frm.aspx.vb:412", "confianza": "por_confirmar"}],
         "criterio_exito": "se guarda y se relee",
         "checks_deterministas": ["audit_comments"],
         "prueba_manual": {"requerida": True, "url": "frm.aspx", "datos": "review 4471"},
@@ -82,6 +82,7 @@ class TestAperturaDeTicketYFase(unittest.TestCase):
 
     def test_open_fase_exige_un_plan_valido(self):
         self.abrir_ticket()
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         resultado = correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         self.assertEqual(resultado.returncode, 1)
         self.assertIn("plan.json", resultado.stderr)
@@ -90,6 +91,7 @@ class TestAperturaDeTicketYFase(unittest.TestCase):
         self.abrir_ticket()
         harness.write_json(
             harness.ticket_dir(self.root, "ISR-110722") / "plan.json", PLAN)
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         resultado = correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
         estado = harness.read_json(
@@ -105,6 +107,7 @@ class TestAperturaDeTicketYFase(unittest.TestCase):
         self.abrir_ticket()
         harness.write_json(
             harness.ticket_dir(self.root, "ISR-110722") / "plan.json", PLAN)
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         resultado = correr("open-fase", "--project", str(self.root), "--fase", "fase_1",
                            sesion=sesion)
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
@@ -119,6 +122,7 @@ class TestAperturaDeTicketYFase(unittest.TestCase):
 
     def test_retomar_la_fase_en_otra_sesion_le_pasa_la_conduccion(self):
         self.abrir_fase("sesion-a")
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         correr("open-fase", "--project", str(self.root), "--fase", "fase_1",
                sesion="sesion-b")
         self.assertEqual(harness.read_current(self.root)["sesion"], "sesion-b")
@@ -133,6 +137,7 @@ class TestAperturaDeTicketYFase(unittest.TestCase):
         self.abrir_ticket()
         harness.write_json(
             harness.ticket_dir(self.root, "ISR-110722") / "plan.json", PLAN)
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         resultado = correr("open-fase", "--project", str(self.root), "--fase", "fase_7")
         self.assertEqual(resultado.returncode, 1)
         self.assertIn("fase_7", resultado.stderr)
@@ -147,6 +152,7 @@ class TestAperturaDeTicketYFase(unittest.TestCase):
             "herramientas_permitidas": ["read"], "max_reintentos": 3,
             "depende_de": ["fase_1"]})
         harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json", plan)
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         resultado = correr("open-fase", "--project", str(self.root), "--fase", "fase_2")
         self.assertEqual(resultado.returncode, 1)
         self.assertIn("fase_1", resultado.stderr)
@@ -163,6 +169,7 @@ class TestAperturaDeTicketYFase(unittest.TestCase):
             "---\nname: agent-crud\n---\n", encoding="utf-8")
         harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json",
                            self._plan_con_agente("agent-crud"))
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         resultado = correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
         self.assertIn("agent-crud", resultado.stdout)
@@ -171,6 +178,7 @@ class TestAperturaDeTicketYFase(unittest.TestCase):
         self.abrir_ticket()
         harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json",
                            self._plan_con_agente("agent-fantasma"))
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         resultado = correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         self.assertEqual(resultado.returncode, 1)
         self.assertIn("agent-fantasma", resultado.stderr)

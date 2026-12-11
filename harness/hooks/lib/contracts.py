@@ -124,6 +124,25 @@ def resolve_check_names(nombres: list[str], rules: dict) -> tuple[list[str], lis
     return resueltos, desconocidos
 
 
+def checks_obligatorios(rules: dict | None) -> list[str]:
+    """Los checks (o grupos) que el perfil exige en toda fase: `checks_obligatorios`
+    de rules.json. Qué se verifica no lo elige quien escribe el plan; el plan solo
+    agrega."""
+    declarados = rules.get("checks_obligatorios") if isinstance(rules, dict) else None
+    return [c for c in declarados or [] if isinstance(c, str)] \
+        if isinstance(declarados, list) else []
+
+
+def checks_de_la_fase(fase: dict, rules: dict) -> tuple[list[str], list[str], list[str]]:
+    """Los checks que corre una fase: los obligatorios del perfil y los que pide el
+    plan, cada uno una sola vez. Devuelve (resueltos, obligatorios que no existen,
+    pedidos por el plan que no existen)."""
+    obligatorios, sin_obligatorio = resolve_check_names(checks_obligatorios(rules), rules)
+    pedidos = [c for c in fase.get("checks_deterministas") or [] if isinstance(c, str)]
+    del_plan, sin_pedido = resolve_check_names(pedidos, rules)
+    return list(dict.fromkeys(obligatorios + del_plan)), sin_obligatorio, sin_pedido
+
+
 def _validar_agente_ejecutor(fase: dict, agentes: set[str] | None,
                              errores: list[str], prefijo: str) -> None:
     """Campo opcional: qué subagente ejecuta la fase cuando el perfil tiene varios.
@@ -336,6 +355,51 @@ def validate_veredicto(data: dict) -> list[str]:
     if data.get("aprobado") is True and not (juicio.get("aprobado") and prueba_ok):
         errores.append("aprobado: no puede ser true si el escéptico rechazó o si la "
                        "prueba manual requerida no resultó 'ok'")
+    return errores
+
+
+TIPOS_OBJECION = frozenset({
+    "requerimiento_sin_cubrir", "fuera_de_alcance", "criterio_no_verificable",
+    "anclaje_no_sostiene", "supuesto_sin_marcar", "verificacion_insuficiente",
+    "orden_de_fases",
+})
+
+
+def validate_auditoria_plan(data: dict, plan: dict | None = None) -> list[str]:
+    """Lo que devuelve el auditor del plan: aprueba sin objeciones, o rechaza con al
+    menos una; cada objeción dice de qué fase es (o `plan`), de qué tipo y con qué
+    evidencia."""
+    if not isinstance(data, dict):
+        return ["auditoria_plan: requerido, objeto JSON"]
+    errores: list[str] = []
+    _texto(data, "ticket_id", errores)
+    aprobado = data.get("aprobado")
+    if not isinstance(aprobado, bool):
+        errores.append("aprobado: requerido, booleano")
+    objeciones = data.get("objeciones")
+    if not isinstance(objeciones, list):
+        errores.append("objeciones: requerido, lista")
+        return errores
+    if aprobado is True and objeciones:
+        errores.append("aprobado: no puede ser true con objeciones; si alguna objeción "
+                       "se sostiene, el plan no está aprobado")
+    if aprobado is False and not objeciones:
+        errores.append("objeciones: un rechazo exige al menos una objeción")
+    fases = {f.get("id") for f in (plan or {}).get("fases") or [] if isinstance(f, dict)}
+    for indice, objecion in enumerate(objeciones):
+        prefijo = f"objeciones[{indice}]."
+        if not isinstance(objecion, dict):
+            errores.append(f"objeciones[{indice}]: debe ser objeto")
+            continue
+        fase_id = objecion.get("fase_id")
+        if fase_id != "plan" and not (isinstance(fase_id, str) and RE_FASE_ID.match(fase_id)):
+            errores.append(f"{prefijo}fase_id: esperado 'plan' o fase_N")
+        elif plan is not None and fase_id != "plan" and fase_id not in fases:
+            errores.append(f"{prefijo}fase_id: '{fase_id}' no es una fase del plan")
+        if objecion.get("tipo") not in TIPOS_OBJECION:
+            errores.append(f"{prefijo}tipo: esperado uno de {sorted(TIPOS_OBJECION)}")
+        _texto(objecion, "detalle", errores, prefijo)
+        _texto(objecion, "evidencia", errores, prefijo)
     return errores
 
 

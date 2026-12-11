@@ -481,3 +481,49 @@ class TestFormaDelTicket(unittest.TestCase):
             with self.subTest(ref=ref):
                 self.assertIsNone(cli.RE_REF_HALLAZGO.match(ref))
         self.assertIsNotNone(cli.RE_REF_HALLAZGO.match("ISR-109204-P11/fase_1/h1"))
+
+
+OBJECION_OK = {"fase_id": "fase_1", "tipo": "requerimiento_sin_cubrir",
+               "detalle": "Ninguna fase muestra el mensaje de error que pide el ticket",
+               "evidencia": 'ticket.md: "Si se guarda vacío mostrar un mensaje"'}
+
+
+class TestAuditoriaDelPlan(unittest.TestCase):
+    def errores(self, **cambios) -> list[str]:
+        datos = {"ticket_id": "ISR-110722", "aprobado": False, "objeciones": [OBJECION_OK]}
+        datos.update(cambios)
+        return contracts.validate_auditoria_plan(datos, PLAN_OK)
+
+    def test_una_auditoria_que_rechaza_con_sus_objeciones_es_valida(self):
+        self.assertEqual(self.errores(), [])
+
+    def test_una_auditoria_que_aprueba_sin_objeciones_es_valida(self):
+        self.assertEqual(self.errores(aprobado=True, objeciones=[]), [])
+
+    def test_aprobar_con_objeciones_no_es_valido(self):
+        self.assertTrue(self.errores(aprobado=True))
+
+    def test_rechazar_sin_decir_por_que_no_es_valido(self):
+        self.assertTrue(self.errores(objeciones=[]))
+
+    def test_aprobado_es_booleano(self):
+        self.assertTrue(self.errores(aprobado="no"))
+
+    def test_una_objecion_puede_ser_sobre_el_plan_entero(self):
+        self.assertEqual(self.errores(objeciones=[dict(OBJECION_OK, fase_id="plan")]), [])
+
+    def test_una_objecion_nombra_una_fase_del_plan(self):
+        errores = self.errores(objeciones=[dict(OBJECION_OK, fase_id="fase_9")])
+        self.assertTrue(any("fase_9" in e for e in errores), errores)
+
+    def test_el_tipo_de_objecion_sale_de_la_lista(self):
+        self.assertTrue(self.errores(objeciones=[dict(OBJECION_OK, tipo="no_me_gusta")]))
+
+    def test_una_objecion_sin_evidencia_no_es_objecion(self):
+        for campo in ("detalle", "evidencia"):
+            with self.subTest(campo=campo):
+                self.assertTrue(self.errores(objeciones=[dict(OBJECION_OK, **{campo: " "})]))
+
+    def test_lo_que_no_es_un_objeto_se_rechaza_sin_reventar(self):
+        self.assertTrue(contracts.validate_auditoria_plan([], PLAN_OK))
+        self.assertTrue(self.errores(objeciones=["mal"]))
