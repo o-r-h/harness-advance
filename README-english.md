@@ -315,8 +315,10 @@ from `.claude/agents/`, which is where an agent is edited.
    project's `.gitignore`. For ZCode it additionally rewrites the CLI path in commands and
    skills and adapts the agents (tool names and model).
 
-   It also registers the two hooks (`check_rules.py` and `gate_phase.py`) in the host's
-   configuration and reports what it did with each. It only adds what's missing: it
+   It also registers the hooks in the host's configuration: `check_rules.py` and
+   `gate_phase.py` on both hosts, plus `guard_state.py` and `human_mark.py` on Claude
+   Code (the guard for the state and for your decisions). It reports what it did with
+   each. It only adds what's missing: it
    doesn't touch your other hooks or the rest of the file, and if it modifies it leaves a
    backup first (`settings.json.bak-dd-mm-yyyy-HHMMSS`; in ZCode, `config.json.bak-…`). If
    the file isn't valid JSON, it doesn't touch it and deployment fails. In ZCode it also
@@ -346,6 +348,7 @@ see [Create a new project profile](docs/tecnico.md#crear-el-perfil-de-un-proyect
 | `/plan-ok [sin-auditar <reason>]` | Approve the ticket's plan, after reading `plan.md` and the summary the agent shows (per phase: checks, manual test and retries, flagging phases that close without a human or without checks, plus the auditor's unresolved objections). No phase opens without it. If the plan changes afterwards, it must be approved again. `sin-auditar <reason>` approves a plan the auditor did not review; only you decide that |
 | `/fase-pausa ["<reason>"]` | Pause the active phase to discuss something else or end the day. Resumes with `/fase fase_N` without spending an attempt. If you opened another ticket meanwhile, reopen it first with the same id and its `ticket_context.json` data, without replanning |
 | `/fase-ok` | Manual test passed. Closes the phase and calls the reflector |
+| `/fase-sin-verificar <reason>` | `run-checks` exited with 3 because a check could not run, and you decide to go on without that verification. The reason is stored in `checks.json` and the skeptic reads it |
 | `/fase-fallo <step> "<what happened>"` | Manual test failed at that step; starts the next attempt |
 | `/hallazgo-ok <ref>` | Approve a finding |
 | `/hallazgo-editar <ref> "<lesson>"` | Edit and approve a finding |
@@ -540,7 +543,10 @@ Debt
 
 | CLI Message | What happened |
 |---|---|
-| `N check(s) no pudieron correr: …` (exit 3) | A check crashed or was missing something it needs to run (the compiler, its `.py`, the phase base). It is not a code failure: no attempt is spent and the phase does not advance. Fix what was missing and run `run-checks` again; if that is not possible, you decide to go on without that verification with `run-checks --aceptar-sin-verificar "<reason>"` (it is recorded and the skeptic sees it) |
+| `N check(s) no pudieron correr: …` (exit 3) | A check crashed or was missing something it needs to run (the compiler, its `.py`, the phase base). It is not a code failure: no attempt is spent and the phase does not advance. Fix what was missing and run `run-checks` again; if that is not possible, you decide to go on without that verification with `/fase-sin-verificar <reason>` (it is recorded and the skeptic sees it) |
+| `'…' es una decisión del humano: solo corre cuando él escribe /…` | The agent tried to approve the plan, pass the manual test, go on unverified or decide on a lesson without you asking in that turn (Claude Code only). If you want it done, type the command yourself; it holds for that turn, not the next |
+| `… lo escribe solo el CLI del harness` | The agent tried to hand-edit the state (`fase_state.json`, `checks.json`, `veredicto.json`, the approvals, the library). Nothing to fix: the hook stopped it |
+| `la fase '…' es de solo lectura` | The plan did not give that phase `edit` in `herramientas_permitidas` and the agent tried to modify a file. If the phase had to write, that is a plan change: fix it and approve it again |
 | `el plan de '…' no está aprobado` | Nobody approved the plan yet, or the ticket was opened before this version. Read it and run `/plan-ok` |
 | `este plan no pasó por el auditor` | The plan changed after the audit, or was never audited (a ticket opened before this version). Ask the agent to audit it, or approve it yourself with `/plan-ok sin-auditar <reason>` |
 | `el anclaje '…' está marcado 'verificado' pero …` | The plan cites as read a file or line that does not exist. The planner fixes the reference or marks it `por_confirmar` |

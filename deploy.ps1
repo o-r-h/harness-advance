@@ -55,6 +55,8 @@ $Settings = Join-Path $Global "settings.json"
 if ($SinHooks) {
   $HookCheck = (Join-Path $Global "hooks\check_rules.py") -replace '\\', '\\'
   $HookGate  = (Join-Path $Global "hooks\gate_phase.py")  -replace '\\', '\\'
+  $HookGuard = (Join-Path $Global "hooks\guard_state.py") -replace '\\', '\\'
+  $HookMark  = (Join-Path $Global "hooks\human_mark.py")  -replace '\\', '\\'
 
   Write-Host ""
   Write-Host "Con -SinHooks no se toca $Settings. Registra los hooks a mano:"
@@ -68,8 +70,18 @@ if ($SinHooks) {
 "Stop": [
   { "matcher": "",
     "hooks": [{ "type": "command", "command": "python \"$HookGate\"" }] }
+],
+"PreToolUse": [
+  { "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
+    "hooks": [{ "type": "command", "command": "python \"$HookGuard\"" }] }
+],
+"UserPromptSubmit": [
+  { "matcher": "",
+    "hooks": [{ "type": "command", "command": "python \"$HookMark\"" }] }
 ]
 "@
+  Write-Host ""
+  Write-Host "PreToolUse y UserPromptSubmit van juntos: con la guardia sola, ningun /plan-ok ni /fase-ok podria correr."
 }
 else {
   # registrar_hooks.py avisa qué hizo y respalda settings.json con fecha y hora

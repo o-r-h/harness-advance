@@ -82,6 +82,40 @@ class TestInstalacionSana(ConProyecto):
         self.assertEqual(self.nivel_de(resultado.stdout, "desde la fuente"), "ok")
 
 
+class TestGuardiaDelEstado(ConProyecto):
+    def registrar_guardia(self) -> None:
+        hooks = RAIZ / "harness" / "hooks"
+        datos = json.loads(self.settings.read_text(encoding="utf-8"))
+        datos["hooks"]["PreToolUse"] = [{"matcher": "Edit|Bash", "hooks": [
+            {"type": "command", "command": f'python "{hooks / "guard_state.py"}"'}]}]
+        datos["hooks"]["UserPromptSubmit"] = [{"hooks": [
+            {"type": "command", "command": f'python "{hooks / "human_mark.py"}"'}]}]
+        self.settings.write_text(json.dumps(datos), encoding="utf-8")
+
+    def test_sin_la_guardia_avisa_que_esas_garantias_son_solo_de_prompt(self):
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 0, resultado.stdout)
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook PreToolUse"), "aviso")
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook UserPromptSubmit"), "aviso")
+        self.assertIn("solo por el prompt", resultado.stdout)
+
+    def test_con_la_guardia_registrada_esta_bien(self):
+        self.registrar_guardia()
+        resultado = self.doctor()
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook PreToolUse"), "ok")
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook UserPromptSubmit"), "ok")
+
+    def test_la_guardia_sin_la_marca_es_falla(self):
+        # Con la guardia sola, ninguna decisión del humano podría correr nunca.
+        self.registrar_guardia()
+        datos = json.loads(self.settings.read_text(encoding="utf-8"))
+        del datos["hooks"]["UserPromptSubmit"]
+        self.settings.write_text(json.dumps(datos), encoding="utf-8")
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 1)
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook UserPromptSubmit"), "falla")
+
+
 class TestProblemas(ConProyecto):
     def test_un_hook_sin_registrar_es_falla_con_remedio(self):
         self.settings.write_text(json.dumps({"hooks": {}}), encoding="utf-8")
@@ -216,6 +250,11 @@ class TestEnZCode(ConProyecto):
         self.assertEqual(resultado.returncode, 0, resultado.stdout + resultado.stderr)
         self.assertEqual(self.nivel_de(resultado.stdout, "hook PostToolUse"), "ok")
         self.assertEqual(self.nivel_de(resultado.stdout, "hook Stop"), "ok")
+
+    def test_avisa_que_en_zcode_no_hay_guardia_del_estado(self):
+        resultado = self.doctor()
+        self.assertEqual(self.nivel_de(resultado.stdout, "guardia del estado"), "aviso")
+        self.assertIn("solo por el prompt", resultado.stdout)
 
     def test_sin_los_hooks_activados_es_falla(self):
         # Con `enabled` en falso ZCode no ejecuta ningún hook, aunque estén registrados.

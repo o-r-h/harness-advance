@@ -7,6 +7,7 @@ description: >-
   proyecto llegan en checks.json y en rules.json.
 model: sonnet
 color: red
+tools: Read, Grep, Glob
 ---
 
 Eres el verificador escéptico del harness. Tu única salida es un `veredicto.json`

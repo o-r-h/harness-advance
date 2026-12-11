@@ -16,7 +16,10 @@
 > nueva después de tocar la configuración: no se recarga en caliente.
 
 El harness registra los mismos dos hooks en los dos anfitriones: `check_rules.py` en
-`PostToolUse` y `gate_phase.py` en `Stop`. Leen los mismos nombres de campo. Lo que
+`PostToolUse` y `gate_phase.py` en `Stop`. Leen los mismos nombres de campo. En Claude
+Code registra además `guard_state.py` en `PreToolUse` y `human_mark.py` en
+`UserPromptSubmit`, cuyos payloads **todavía no están capturados**
+([más abajo](#pretooluse-y-userpromptsubmit-sin-capturar)). Lo que
 cambia es cómo se registran y cómo un hook le responde al modelo:
 [los dos anfitriones, lado a lado](#los-dos-anfitriones-lado-a-lado).
 
@@ -138,6 +141,52 @@ Notas:
 - El evento se dispara al terminar el turno del agente principal. Un subagente no
   puede observar el `Stop` de su controlador — por eso la captura de este payload se
   hizo en la sesión principal y no se delegó.
+
+### `PreToolUse` y `UserPromptSubmit` (sin capturar)
+
+> **Esto sale de la documentación de hooks de Claude Code, leída el 11-12-2026, no de
+> una captura.** Es la única parte de este archivo que no se comprobó con la sonda.
+> Lo primero que hay que hacer tras desplegar es capturarlos y corregir lo que difiera.
+
+Lo que usan `guard_state.py` y `human_mark.py`, y de dónde sale cada dato:
+
+| Campo | Uso | Respaldo |
+|---|---|---|
+| `tool_name` | `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash`, `PowerShell` | Capturado en `PostToolUse` para `Write`; el resto, documentación. `PowerShell` y `NotebookEdit` no están documentados: si el nombre fuera otro, esa herramienta quedaría sin guardia, no bloqueada |
+| `tool_input.file_path` | El archivo que se va a editar | Capturado en `PostToolUse` |
+| `tool_input.notebook_path` | Lo mismo para `NotebookEdit` | **Supuesto**, sin documentar |
+| `tool_input.command` | El comando de `Bash` | Documentación |
+| `session_id`, `cwd` | Con qué sesión se compara la marca; dónde está el proyecto | Capturados en `PostToolUse` y `Stop` |
+| `prompt` (`UserPromptSubmit`) | La línea que tecleó el humano | Documentación: para un comando propio llega **como se tecleó** (`/plan-ok sin-auditar …`), no expandida |
+
+Cómo responden:
+
+- **`PreToolUse` niega la herramienta con exit 2**; el stderr es el motivo que ve el
+  modelo. Con exit 0 y sin salida la llamada sigue su flujo normal de permisos. La
+  forma JSON (`hookSpecificOutput.permissionDecision: "deny"`) es equivalente; el
+  `decision: "block"` de arriba está en desuso para este evento.
+- **`PreToolUse` también corre dentro de los subagentes** (ahí trae `agent_id` y
+  `agent_type`, que el harness no usa).
+- **`UserPromptSubmit` no admite `matcher`** y corre en cada mensaje. Lo que imprime
+  por stdout entra al contexto del modelo: `human_mark.py` no imprime nada.
+- **`UserPromptSubmit` no es prueba de que tecleó un humano.** También lo disparan
+  las tareas programadas, las iteraciones de `/loop`, los avisos de subagentes en
+  segundo plano y los mensajes entre sesiones. Ninguno de esos empieza por
+  `/plan-ok` salvo que el humano lo haya dispuesto así; una skill que invoca el
+  propio modelo **no** dispara este evento.
+- **No documentado:** si `PreToolUse` corre y puede negar con la sesión en
+  `bypassPermissions`. Si no corriera, en ese modo la guardia no existe.
+
+Qué capturar para cerrar esto: un `PreToolUse` de `Edit`, de `Bash` y de `PowerShell`,
+y un `UserPromptSubmit` de un comando propio con argumentos (`/plan-ok sin-auditar x`).
+Si `/plan-ok` quedara bloqueado por una diferencia con lo escrito aquí, la marca se
+apaga con `HARNESS_MARCA_HUMANA=off` mientras se corrige.
+
+**ZCode:** admite los eventos `PreToolUse` y `UserPromptSubmit` (ver "La
+configuración de los hooks"), pero no se capturó qué reciben ni cómo se niega una
+herramienta: en `PostToolUse` un exit 2 corta el turno en vez de avisar. Por eso
+`registrar_hooks.py` no registra allí estos dos hooks, y `doctor` avisa que en ZCode
+el estado y las decisiones del humano se protegen solo por el prompt.
 
 ## ZCode (macOS, ZCode 4.1.2)
 
@@ -350,6 +399,7 @@ dos entradas sin tocar el resto del archivo.
 | `prompt_id`, `effort`, `duration_ms` | Sí | No; trae `timestamp`, `traceId`, `turnId` |
 | `transcript_path` | La transcripción de la sesión | Un temporario que se borra al terminar el hook |
 | Subagentes | Informados en `Stop` mientras corren | Corren en segundo plano y `Stop` no los nombra |
+| Guardia del estado y marca del humano (`PreToolUse`, `UserPromptSubmit`) | Registradas; payload de la documentación, sin capturar | No se registran |
 
 Lo que cambia entre los dos vive en `harness/hooks/lib/anfitrion.py`: el resto del
 harness no sabe en cuál corre.

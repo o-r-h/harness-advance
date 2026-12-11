@@ -58,6 +58,10 @@ Reglas que lo sostienen:
   perfil corren en toda fase, y el plan —que decide el resto, la prueba manual y los
   reintentos— no se ejecuta hasta que lo apruebas con `/plan-ok`. Desde ahí queda
   congelado: si cambia, hay que aprobarlo de nuevo.
+- **Lo que es tuyo no lo puede hacer el agente** (Claude Code): un hook no deja
+  editar a mano el estado del harness, ni correr una decisión tuya —aprobar el plan,
+  dar por buena la prueba, seguir sin verificar, decidir sobre una lección— si en ese
+  turno no escribiste tú el comando. Cierra el camino fácil, no es una caja fuerte.
 - **El plan lo revisa alguien que no lo escribió**: un script comprueba que cada
   anclaje `verificado` exista, y el subagente `auditor` lee el requerimiento, el plan
   y el código citado sin el historial del planner, y objeta con evidencia. El ir y
@@ -365,8 +369,10 @@ regenera desde `.claude/agents/`, que es donde se edita un agente.
    `.gitignore` del proyecto. Para ZCode además reescribe en los comandos y las skills
    la ruta del CLI y adapta los agentes (nombres de herramienta y modelo).
 
-   Además registra los dos hooks (`check_rules.py` y `gate_phase.py`) en la
-   configuración del anfitrión y dice qué hizo con cada uno. Solo agrega lo que falta: no
+   Además registra los hooks en la configuración del anfitrión: `check_rules.py` y
+   `gate_phase.py` en los dos, y en Claude Code también `guard_state.py` y
+   `human_mark.py` (la guardia del estado y de tus decisiones). Dice qué hizo con cada
+   uno, y dice qué hizo con cada uno. Solo agrega lo que falta: no
    toca tus otros hooks ni el resto del archivo, y si lo modifica deja antes un respaldo
    (`settings.json.bak-dd-mm-aaaa-HHMMSS`; en ZCode, `config.json.bak-…`). Si el archivo
    no es un JSON válido, no lo toca y el despliegue falla. En ZCode deja además
@@ -395,6 +401,7 @@ ver [Crear el perfil de un proyecto nuevo](docs/tecnico.md#crear-el-perfil-de-un
 | `/fase fase_N` | Correr el ciclo completo de una fase; termina en el guion de prueba manual |
 | `/fase-pausa ["<motivo>"]` | Pausar la fase activa para conversar de otra cosa o cerrar el día. Se retoma con `/fase fase_N` sin gastar intento. Si entretanto abriste otro ticket, reábrelo primero con el mismo id y los datos de su `ticket_context.json`, sin replanificar |
 | `/fase-ok` | La prueba manual pasó. Cierra la fase y llama al reflector |
+| `/fase-sin-verificar <motivo>` | `run-checks` salió con 3 porque un check no pudo correr, y decides seguir sin esa verificación. El motivo queda en `checks.json` y el escéptico lo lee |
 | `/fase-fallo <paso> "<qué pasó>"` | La prueba manual falló en ese paso; arranca el intento siguiente |
 | `/hallazgo-ok <ref>` | Aprobar un hallazgo |
 | `/hallazgo-editar <ref> "<lección>"` | Corregir y aprobar un hallazgo |
@@ -636,7 +643,10 @@ Deuda
 | `rechazar un hallazgo exige --motivo …` | `/hallazgo-no` sin motivo |
 | `editar un hallazgo exige --texto …` | `/hallazgo-editar` sin la lección corregida |
 | `no hay fase activa: corre 'open-fase'` | `/hallazgo` fuera de una fase |
-| `N check(s) no pudieron correr: …` (exit 3) | Un check reventó o le faltó algo para correr (el compilador, su `.py`, la base de la fase). No es un fallo del código: no gasta intento y la fase no avanza. Arregla lo que le faltó y repite `run-checks`; si no se puede, tú decides seguir sin esa verificación con `run-checks --aceptar-sin-verificar "<motivo>"` (queda registrado y el escéptico lo ve) |
+| `N check(s) no pudieron correr: …` (exit 3) | Un check reventó o le faltó algo para correr (el compilador, su `.py`, la base de la fase). No es un fallo del código: no gasta intento y la fase no avanza. Arregla lo que le faltó y repite `run-checks`; si no se puede, tú decides seguir sin esa verificación con `/fase-sin-verificar <motivo>` (queda registrado y el escéptico lo ve) |
+| `'…' es una decisión del humano: solo corre cuando él escribe /…` | El agente intentó aprobar el plan, dar por buena la prueba, seguir sin verificar o decidir sobre una lección sin que tú lo pidieras en ese turno (solo Claude Code). Si quieres hacerlo, escribe tú el comando; vale para ese turno, no para el siguiente |
+| `… lo escribe solo el CLI del harness` | El agente intentó editar a mano el estado (`fase_state.json`, `checks.json`, `veredicto.json`, las aprobaciones, la biblioteca). No hay nada que arreglar: el hook lo impidió |
+| `la fase '…' es de solo lectura` | El plan no le dio `edit` a esa fase en `herramientas_permitidas` y el agente quiso modificar un archivo. Si la fase tenía que escribir, es un cambio de plan: se corrige y lo apruebas de nuevo |
 | `el plan de '…' no está aprobado` | Nadie aprobó el plan todavía, o es un ticket abierto antes de esta versión. Léelo y corre `/plan-ok` |
 | `este plan no pasó por el auditor` | El plan cambió después de la auditoría, o nunca se auditó (un ticket abierto antes de esta versión). Pídele al agente que lo audite, o apruébalo tú con `/plan-ok sin-auditar <motivo>` |
 | `el anclaje '…' está marcado 'verificado' pero …` | El plan cita como leído un archivo o una línea que no existe. El planner corrige la referencia o lo marca `por_confirmar` |

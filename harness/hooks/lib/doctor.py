@@ -20,7 +20,12 @@ OK, AVISO, FALLA = "ok", "aviso", "falla"
 Linea = tuple[str, str, str]
 
 HOOKS = (("PostToolUse", "check_rules.py"), ("Stop", "gate_phase.py"))
+# Solo en Claude Code (registrar_hooks.TABLA): sin ellos el harness funciona, pero que
+# nadie edite el estado a mano ni tome una decisión del humano depende del prompt.
+GUARDIA, MARCA = ("PreToolUse", "guard_state.py"), ("UserPromptSubmit", "human_mark.py")
+SOLO_PROMPT = ("el estado y las decisiones del humano se protegen solo por el prompt")
 PIEZAS = ("hooks/cli.py", "hooks/check_rules.py", "hooks/gate_phase.py",
+          "hooks/guard_state.py", "hooks/human_mark.py",
           "agents/skeptic.md", "agents/reflector.md", "agents/curador.md",
           "agents/probador.md", "agents/auditor.md", "skills/ticket-loop/SKILL.md",
           "skills/task-planner/SKILL.md", "commands/fase.md", "commands/ticket-abrir.md")
@@ -102,24 +107,42 @@ def _hooks(settings: Path, anfitrion_: str | None = None) -> list[Linea]:
             return [(FALLA, f"los hooks están desactivados en {settings}: hace falta "
                              f"\"enabled\": true dentro de \"hooks\"", DESPLIEGA)]
         bloque = bloque.get("events")
-    lineas: list[Linea] = []
-    for evento, archivo in HOOKS:
+    def registrado(evento: str, archivo: str) -> Linea | None:
+        """Cómo está ese hook; None si no está registrado."""
         patron = re.compile(r"""hooks[/\\]""" + re.escape(archivo) + r"""(?=$|[\s"'])""")
         propios = _nuestros(bloque.get(evento) if isinstance(bloque, dict) else None,
                             patron, en_zcode)
         if not propios:
-            lineas.append((FALLA, f"el hook {evento} ({archivo}) no está registrado en "
-                                  f"{settings}", DESPLIEGA))
-            continue
+            return None
         script, interprete = propios[0]
         if interprete is not None and not shutil.which(interprete):
-            lineas.append((FALLA, f"el hook {evento} usa el intérprete {interprete}, que no "
-                                  f"existe", DESPLIEGA))
-        elif script and not Path(os.path.expandvars(script)).is_file():
-            lineas.append((FALLA, f"el hook {evento} apunta a {script}, que no existe",
-                           DESPLIEGA))
-        else:
-            lineas.append((OK, f"hook {evento} registrado ({archivo})", ""))
+            return (FALLA, f"el hook {evento} usa el intérprete {interprete}, que no "
+                           f"existe", DESPLIEGA)
+        if script and not Path(os.path.expandvars(script)).is_file():
+            return (FALLA, f"el hook {evento} apunta a {script}, que no existe", DESPLIEGA)
+        return (OK, f"hook {evento} registrado ({archivo})", "")
+
+    lineas: list[Linea] = []
+    for evento, archivo in HOOKS:
+        lineas.append(registrado(evento, archivo) or
+                      (FALLA, f"el hook {evento} ({archivo}) no está registrado en "
+                              f"{settings}", DESPLIEGA))
+    if en_zcode:
+        lineas.append((AVISO, f"guardia del estado: en ZCode no se registra, así que "
+                              f"{SOLO_PROMPT}",
+                       "nada que hacer por ahora: falta capturar el payload de PreToolUse "
+                       "en ZCode (docs/hook-payloads.md)"))
+        return lineas
+    guardia, marca = registrado(*GUARDIA), registrado(*MARCA)
+    lineas.append(guardia or (AVISO, f"el hook {GUARDIA[0]} ({GUARDIA[1]}) no está "
+                                     f"registrado: {SOLO_PROMPT}", DESPLIEGA))
+    if marca is None and guardia is not None:
+        lineas.append((FALLA, f"el hook {MARCA[0]} ({MARCA[1]}) no está registrado y la "
+                              f"guardia sí: ninguna decisión del humano (/plan-ok, "
+                              f"/fase-ok…) podría correr", DESPLIEGA))
+    else:
+        lineas.append(marca or (AVISO, f"el hook {MARCA[0]} ({MARCA[1]}) no está "
+                                       f"registrado: {SOLO_PROMPT}", DESPLIEGA))
     return lineas
 
 

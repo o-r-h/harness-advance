@@ -167,6 +167,29 @@ class TestComandosDeHallazgos(unittest.TestCase):
                 self.assertIn("--reincide", texto)
 
 
+class TestAgenteEsceptico(unittest.TestCase):
+    def test_solo_puede_leer(self):
+        # Quien juzga no escribe: ni el código, ni su propio veredicto en el estado.
+        herramientas = frontmatter(leer("harness", "agents", "skeptic.md")).get("tools", "")
+        self.assertEqual({h.strip() for h in herramientas.split(",")},
+                         {"Read", "Grep", "Glob"})
+
+
+class TestComandoFaseSinVerificar(unittest.TestCase):
+    def setUp(self):
+        self.texto = leer("harness", "commands", "fase-sin-verificar.md")
+
+    def test_tiene_descripcion_y_pasa_el_motivo_del_humano(self):
+        self.assertIn("description", frontmatter(self.texto))
+        self.assertIn('run-checks --aceptar-sin-verificar "$ARGUMENTS"', self.texto)
+
+    def test_sin_motivo_no_corre(self):
+        self.assertIn("Si no dio motivo", self.texto)
+
+    def test_la_skill_manda_al_humano_a_ese_comando(self):
+        self.assertIn("/fase-sin-verificar", leer_skill("ticket-loop"))
+
+
 class TestAgenteAuditor(unittest.TestCase):
     def setUp(self):
         self.texto = leer("harness", "agents", "auditor.md")

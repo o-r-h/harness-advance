@@ -349,6 +349,59 @@ es un plan que nadie auditó, salvo que el humano lo diga con
 `/plan-ok sin-auditar <motivo>`; es lo que necesita, una vez, un ticket abierto antes
 de esta versión.
 
+### Lo que protege un mecanismo y no el prompt
+
+Tres cosas que antes solo pedían las skills las aplica, en Claude Code, el hook
+`guard_state.py` (`PreToolUse` de `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash` y
+`PowerShell`). Las reglas viven en `harness/hooks/lib/guardia.py`. Bloquea con exit 2
+y el motivo por stderr, que es lo que el modelo lee.
+
+**1. El estado lo escribe solo el CLI.** No se editan a mano, ni se pisan desde la
+terminal (una redirección, `sed -i`, `rm`, `mv`, `tee`, `Set-Content`, un
+`write_text`…): `current.json`, `humano.json`, `ticket_context.json`,
+`ticket_state.json`, `plan_aprobado.json`, `auditoria_plan.json`, `fase_state.json`,
+`base.json`, `base_sucios/`, `hallazgos.json`, `curacion.json`, `cierre.md`,
+`checks.json`, `piezas.json`, `cambio.diff` y `veredicto.json`, dentro de `.harness/`;
+y todo `.claude/biblioteca/`. `ticket.md` queda protegido desde que su plan está
+aprobado. Lo que el agente escribe para entregarle algo al CLI tiene otro nombre
+(`*_entrada.json`, `propuesta_*.json`, `plan.json`, `resultado.md`) y no se toca.
+Leer el estado nunca se bloquea.
+
+**2. Las decisiones del humano las toma el humano.** `human_mark.py`
+(`UserPromptSubmit`) reescribe `.harness/humano.json` en cada mensaje del humano: la
+sesión y, si el mensaje es un comando con barra, su nombre y sus argumentos. Un
+mensaje que no es un comando deja la marca vacía, así que una aprobación vale para
+ese turno y no para el siguiente. Antes de dejar correr uno de estos subcomandos, la
+guardia exige la marca de la misma sesión:
+
+| Subcomando del CLI | Lo tuvo que teclear el humano |
+|---|---|
+| `aprobar-plan` | `/plan-ok` (con `--sin-auditar`, `/plan-ok sin-auditar …`) |
+| `record-manual --resultado ok` | `/fase-ok` |
+| `run-checks --aceptar-sin-verificar` | `/fase-sin-verificar` |
+| `resolver-hallazgo --decision ok\|no\|editar` | `/hallazgo-ok`, `/hallazgo-no`, `/hallazgo-editar` |
+| `resolver-curacion --decision ok\|no\|editar` | `/curacion-ok`, `/curacion-no`, `/curacion-editar` |
+| `hallazgo --texto`, `hallazgo-hecho` | `/hallazgo`, `/hallazgo-hecho` |
+
+Un `record-manual --resultado fallo` y el resto del ciclo no necesitan marca.
+
+**3. Una fase de solo lectura no modifica el proyecto.** Con la fase en
+`en_ejecucion` o `en_correccion`, si sus `herramientas_permitidas` no incluyen `edit`
+(o `write`), la guardia no deja editar archivos del proyecto. Los de `.harness/` sí.
+
+**El escéptico y el auditor solo leen**: su frontmatter lleva
+`tools: Read, Grep, Glob`.
+
+**Los límites, dichos de frente.** Esto cierra el camino fácil —editar el archivo,
+redirigir una salida, correr el subcomando—, que es el que toma un agente apurado. No
+es una caja fuerte: un script arbitrario todavía puede escribir en `.harness/`, y un
+comando ofuscado puede esconder el subcomando. En ZCode no se registra ninguno de los
+dos hooks (ver `docs/hook-payloads.md`) y `doctor` lo avisa. Si la marca fallara
+(por ejemplo, una versión del anfitrión que cambie lo que recibe `UserPromptSubmit`) y
+tus propios `/plan-ok` quedaran bloqueados, se apaga con la variable de entorno
+`HARNESS_MARCA_HUMANA=off`, fijada antes de abrir la sesión; la guardia del estado
+sigue activa.
+
 ### El requerimiento va por referencia
 
 `ticket.md` se guarda tal cual y el ejecutor y el escéptico reciben su ruta, no un
@@ -554,7 +607,8 @@ bug del código, así que no gasta intento. Un check que `rules.json` declara pe
 `error_check`, `checks.json` sale con `resultado: "no_verificado"` y `run-checks`
 termina con **exit 3**: la fase se queda donde estaba y no se gasta intento. Se
 arregla lo que le impidió correr (el compilador que falta, el `.py` sin desplegar, la
-base de la fase) y se repite. Si no se puede, lo decide el humano:
+base de la fase) y se repite. Si no se puede, lo decide el humano con
+`/fase-sin-verificar <motivo>`:
 `run-checks --aceptar-sin-verificar "<motivo>"` deja la fase en `en_verificacion` y
 guarda `sin_verificar_aceptado: {"motivo", "checks"}` en `checks.json`, que el
 escéptico lee: lo que ese check debía comprobar sigue sin comprobar. La opción no
@@ -747,7 +801,8 @@ Documentos de diseño:
 ├── harness/                  harness genérico → ~/.claude/ (Claude Code) o ~/.zcode/ (ZCode)
 │   ├── agents/               skeptic.md, auditor.md, reflector.md, curador.md, probador.md
 │   ├── commands/             los /comandos: /ticket-abrir, /fase…, /harness-setup, /harness-doctor
-│   ├── hooks/                check_rules.py (PostToolUse), gate_phase.py (Stop), cli.py, report.py
+│   ├── hooks/                check_rules.py (PostToolUse), gate_phase.py (Stop), cli.py, report.py,
+│   │                         guard_state.py (PreToolUse) y human_mark.py (UserPromptSubmit), solo en Claude Code
 │   │   └── lib/              estado, contratos, checks, doctor y anfitrion.py
 │   └── skills/               ticket-loop, task-planner
 ├── profiles/                 un perfil por proyecto → <proyecto>/.claude/

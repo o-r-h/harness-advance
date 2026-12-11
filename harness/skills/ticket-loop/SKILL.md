@@ -11,7 +11,11 @@ description: >-
 
 `CLI` = `python "$HOME/.claude/hooks/cli.py"`. **Todo cambio de estado pasa por el
 CLI.** No edites `fase_state.json`, `checks.json` ni `veredicto.json` a mano: si te
-sientes tentado a hacerlo, es que falta un subcomando.
+sientes tentado a hacerlo, es que falta un subcomando. En Claude Code un hook lo
+impide, y también que corras una decisión del humano (aprobar el plan, dar por buena
+la prueba, seguir sin verificar, decidir sobre una lección) sin que él haya escrito
+su comando en ese turno. Si te bloquea, no busques otro camino: muéstrale al humano
+lo que necesita para decidir y detente.
 
 Los archivos de trabajo del ciclo (el veredicto del escéptico, los pasos del guion,
 la propuesta del reflector) van **dentro de `.harness/tickets/<id>/`**, nunca en el
@@ -110,9 +114,9 @@ mismo que debilitar un check.
      avanzó. Tampoco es un "ok". Si lo que falta está a tu alcance sin tocar el check
      (levantar algo del entorno), hazlo y repite `run-checks`. Si no, muéstrale al
      humano qué check no corrió y por qué, y detente. **No agregues
-     `--aceptar-sin-verificar` por tu cuenta**: solo si el humano lo pide con su
-     motivo corres `CLI run-checks --aceptar-sin-verificar "<motivo>"`, y le dices al
-     escéptico qué quedó sin comprobar.
+     `--aceptar-sin-verificar` por tu cuenta**: seguir así lo decide el humano
+     escribiendo `/fase-sin-verificar <motivo>`. Cuando lo haga, dile al escéptico
+     qué quedó sin comprobar.
    - Exit 0 → la fase pasa a `en_verificacion`. Lee los `warning` de `checks.json` y
      pásaselos al escéptico. Un `verificacion_tocada` dice que la fase tocó algo que
      la verifica sin que el plan lo pida: el escéptico tiene que mirarlo.
