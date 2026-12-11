@@ -962,7 +962,78 @@ def cmd_generar_prueba(args) -> int:
               "consulta o de API y marca 'no ejecutado' los que necesiten navegador.")
     if n_agente:
         print(f"Siguiente: invoca al subagente 'probador' con {destino} y "
-              f"{prueba_asistida.ruta(raiz)}")
+              f"{prueba_asistida.ruta(raiz)}, y registra lo que entregue con "
+              f"'record-probador'")
+    return 0
+
+
+def _una_linea(valor) -> str:
+    return " ".join(str(valor or "").split())
+
+
+def cmd_record_probador(args) -> int:
+    """Lo que el probador vio en cada paso. Una falla devuelve la fase a corrección sin
+    esperar al humano; aprobar sigue siendo solo del humano."""
+    raiz = resolver_proyecto(args.project)
+    activa = _fase_activa(raiz)
+    if activa is None:
+        return _error("no hay fase activa: corre 'open-fase'")
+    ticket_id, _, fase, estado = activa
+    if estado["estado"] != "esperando_humano":
+        return _error(f"la fase '{fase['id']}' está en estado '{estado['estado']}': lo que "
+                      f"vio el probador se registra en 'esperando_humano', después de "
+                      f"'generar-prueba'")
+    carpeta = harness.intento_dir(raiz, ticket_id, fase["id"], estado["intento_actual"])
+    ruta_guion = carpeta / "prueba_pasos.json"
+    if not ruta_guion.is_file():
+        return _error(f"falta {ruta_guion}: corre 'generar-prueba' antes del probador")
+    guion = harness.read_json(ruta_guion)
+    if not prueba_manual.contar([p for p in guion if isinstance(p, dict)])[0]:
+        return _error("el guion de este intento no tiene pasos del probador: no hay nada "
+                      "que registrar")
+    entrada = harness.read_json(Path(args.archivo))
+    errores = contracts.validate_resultado_probador(entrada, guion)
+    if errores:
+        return _error("resultado del probador inválido: " + "; ".join(errores))
+
+    pasos = [{"numero": p["numero"], "resultado": p["resultado"],
+              "visto": _una_linea(p.get("visto"))}
+             for p in sorted(entrada["pasos"], key=lambda p: p["numero"])]
+    archivo = carpeta / contracts.ARCHIVO_PROBADOR
+    harness.write_json(archivo, {"fase_id": fase["id"], "intento": estado["intento_actual"],
+                                 "pasos": pasos})
+    conteo = {r: sum(1 for p in pasos if p["resultado"] == r)
+              for r in sorted({p["resultado"] for p in pasos})}
+    print("Probador: " + ", ".join(f"{n} {r}" for r, n in conteo.items()) + f" → {archivo}")
+
+    fallas = [p for p in pasos if p["resultado"] == "falla"]
+    sin_probar = [p for p in pasos if p["resultado"] not in ("pasa", "falla")]
+    if sin_probar:
+        print("Le quedan al humano, además de sus pasos: "
+              + ", ".join(f"paso {p['numero']} ({p['resultado']})" for p in sin_probar) + ".")
+    if not fallas:
+        print("Sin fallas del probador. El veredicto es del humano: /fase-ok o "
+              "/fase-fallo <paso> \"<observación>\".")
+        return 0
+
+    detalle = "; ".join(
+        f"paso {p['numero']} ({_una_linea(guion[p['numero'] - 1].get('paso'))}) — esperado: "
+        f"{_una_linea(guion[p['numero'] - 1].get('esperado'))}; visto: {p['visto']}"
+        for p in fallas)
+    tope = contracts.MAX_DEVOLUCIONES_PROBADOR
+    usadas = sum(1 for f in estado["historial_fallos"] if f.get("origen") == "probador")
+    if usadas >= tope:
+        print(f"El probador vio fallar: {detalle}.")
+        print(f"Ya devolvió esta fase {usadas} veces, que es su tope: esta falla no se "
+              f"registra sola. Decide el humano con la evidencia: /fase-fallo <paso> "
+              f"\"<observación>\" o /fase-ok.")
+        return 0
+    nuevo = state.registrar_fallo(raiz, ticket_id, fase["id"], "probador",
+                                  f"probador: falló el {detalle}", sin_gastar=True)
+    print(f"El probador vio fallar: {detalle}.")
+    print(f"La fase vuelve a corrección sin esperar al humano, y no gasta un intento del "
+          f"plan (devolución {usadas + 1}/{tope} del probador). Estado: {nuevo['estado']}, "
+          f"intento {nuevo['intento_actual']}/{nuevo['max_reintentos']}")
     return 0
 
 
@@ -1698,6 +1769,12 @@ def construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--pasos-json", required=True)
     p.set_defaults(func=cmd_generar_prueba)
+
+    p = sub.add_parser("record-probador",
+                       help="Registra lo que el probador vio en cada paso del guion")
+    p.add_argument("--project")
+    p.add_argument("--archivo", required=True, help="JSON con el resultado por paso")
+    p.set_defaults(func=cmd_record_probador)
 
     p = sub.add_parser("setup-prueba",
                        help="Muestra o guarda qué navegador y qué base usa el probador")

@@ -105,6 +105,7 @@ flowchart TD
     S -- "approves, no manual test" --> X
     S -- "approves" --> M["Manual test script<br/>— agent stops —"]
     M -- "/fase-fallo" --> E
+    M -. "the tester sees a step fail<br/>(max. 2 per phase)" .-> E
     M -- "/fase-ok" --> X["On closing a phase:<br/>reflector → hallazgos.md"]
     E -. "retries exhausted" .-> Z["escalated → human"]
     Z --> X
@@ -116,7 +117,7 @@ flowchart TD
 
 Each pass through the executor is an **attempt**. A check failure, skeptic
 rejection, or manual test failure is saved in `historial_fallos` with its
-origin (`check`, `esceptico`, or `humano`), and the next attempt receives the
+origin (`check`, `esceptico`, `probador`, or `humano`), and the next attempt receives the
 full history. Corrections demanded by the live hook don't count as attempts:
 they're self-correction.
 
@@ -131,6 +132,13 @@ with the session's automated browser and read-only queries, and leaves
 attempt. **It does not give the verdict**: you do, with `/fase-ok` or `/fase-fallo`,
 after reviewing the evidence and running the `humano` steps. A step the tester marks
 `simulado` (simulated) or `no ejecutado` (not run) does not count as passed.
+
+**What the tester sees fail does not wait for you.** If an `agente` step fails, the phase
+goes back to correction with that failure recorded (origin `probador`: the step, what was
+expected and what was seen), just like a failed check or a skeptic rejection. That return
+does not spend one of the plan's attempts, and it has its own cap: 2 per phase. On the
+third, the failure reaches you flagged and you decide, so a tester that fails for no reason
+cannot keep the phase spinning. Approving is still yours alone.
 
 `humano` steps are those that need a login, paying or charging, something the browser
 does rather than the page (reopening a closed tab), or comparing against the mockup.
@@ -535,7 +543,7 @@ When you finish one, mark it with `/hallazgo-hecho`: it leaves debt.
 
 **Phases.** Attempts per phase (`used/max` and state), escalated phases, the ones you
 reopened after escalating, failure origin
-(`check`, `esceptico`, `humano`), most violated rules, and phases the skeptic rejected
+(`check`, `esceptico`, `probador`, `humano`), most violated rules, and phases the skeptic rejected
 in two or more attempts, with their reasons. A phase rejected multiple times for similar reasons is a candidate for a deterministic check. A heavily violated rule may be poorly written or not reaching who needs it.
 
 **Files that couldn't be read.** Only appears if there were any: invalid JSON,

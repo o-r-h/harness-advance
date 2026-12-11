@@ -15,13 +15,18 @@ ESTADOS_FASE = frozenset({
 # Estados desde los que se puede pausar una fase (y a los que vuelve al reanudar).
 ESTADOS_EN_CICLO = frozenset({"en_ejecucion", "en_correccion", "en_verificacion"})
 CONFIANZAS = frozenset({"verificado", "por_confirmar"})
-ORIGENES = frozenset({"check", "esceptico", "humano"})
+ORIGENES = frozenset({"check", "esceptico", "probador", "humano"})
 SEVERIDADES = frozenset({"error", "warning"})
 RESULTADOS_CHECK = frozenset({"ok", "fallo", "error_check"})
 RESULTADOS_PRUEBA = frozenset({"ok", "fallo", "pendiente", "na"})
 # Ensayos de `run-checks --ensayo` por intento, y dónde queda el último.
 MAX_ENSAYOS = 3
 ARCHIVO_ENSAYO = "ensayo.json"
+# Lo que el probador puede decir de un paso. Solo `falla` devuelve la fase a corrección,
+# y a lo sumo MAX_DEVOLUCIONES_PROBADOR veces por fase: pasado eso decide el humano.
+RESULTADOS_PROBADOR = frozenset({"pasa", "falla", "simulado", "no ejecutado", "bloqueado"})
+MAX_DEVOLUCIONES_PROBADOR = 2
+ARCHIVO_PROBADOR = "probador.json"
 
 RE_FECHA = re.compile(r"^\d{2}-\d{2}-\d{4}$")
 RE_FASE_ID = re.compile(r"^fase_\d+$")
@@ -320,6 +325,39 @@ def resultado_de_checks(checks: list) -> str:
     if any(c.get("resultado") == "error_check" for c in validos):
         return "no_verificado"
     return "ok"
+
+
+def validate_resultado_probador(data, guion: list) -> list[str]:
+    """Lo que el probador entrega: un resultado por cada paso `agente` del guion.
+
+    `guion` es el `prueba_pasos.json` del intento; los pasos se numeran desde 1, igual
+    que en `prueba_manual.md`."""
+    pasos = data.get("pasos") if isinstance(data, dict) else None
+    if not isinstance(pasos, list) or not all(isinstance(p, dict) for p in pasos):
+        return ["debe ser un objeto con 'pasos': una lista de {numero, resultado, visto}"]
+    del_agente = {n for n, paso in enumerate(guion, start=1)
+                  if isinstance(paso, dict) and paso.get("quien", "humano") == "agente"}
+    errores: list[str] = []
+    vistos: set[int] = set()
+    for i, paso in enumerate(pasos):
+        prefijo = f"pasos[{i}]."
+        numero = paso.get("numero")
+        if not isinstance(numero, int) or isinstance(numero, bool) or numero not in del_agente:
+            errores.append(f"{prefijo}numero: '{numero}' no es un paso del probador en el "
+                           f"guion (son {sorted(del_agente)})")
+            continue
+        if numero in vistos:
+            errores.append(f"{prefijo}numero: el paso {numero} está repetido")
+        vistos.add(numero)
+        if paso.get("resultado") not in RESULTADOS_PROBADOR:
+            errores.append(f"{prefijo}resultado: esperado uno de "
+                           f"{sorted(RESULTADOS_PROBADOR)}")
+        elif paso["resultado"] == "falla" and not str(paso.get("visto") or "").strip():
+            errores.append(f"{prefijo}visto: una falla dice qué se vio en vez de lo "
+                           f"esperado; sin eso el intento siguiente no sabe qué corregir")
+    errores += [f"falta el resultado del paso {n}, que el guion le dio al probador"
+                for n in sorted(del_agente - vistos)]
+    return errores
 
 
 def validate_veredicto(data: dict) -> list[str]:

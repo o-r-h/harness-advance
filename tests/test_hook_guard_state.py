@@ -94,7 +94,7 @@ class TestElEstadoLoEscribeSoloElCli(ConProyecto):
                      self.fase / "base_sucios" / "src" / "x.cs",
                      self.intento / "checks.json", self.intento / "veredicto.json",
                      self.intento / "cambio.diff", self.intento / "piezas.json",
-                     self.intento / "ensayo.json"):
+                     self.intento / "ensayo.json", self.intento / "probador.json"):
             with self.subTest(archivo=ruta.name):
                 self.assertBloquea(self.editar(ruta))
 
@@ -109,7 +109,9 @@ class TestElEstadoLoEscribeSoloElCli(ConProyecto):
         for ruta in (self.ticket / "ticket.md", self.ticket / "plan.md",
                      self.ticket / "plan.json", self.ticket / "auditoria_entrada.json",
                      self.fase / "propuesta_hallazgos.json",
-                     self.intento / "resultado.md", self.intento / "veredicto_entrada.json"):
+                     self.intento / "resultado.md", self.intento / "veredicto_entrada.json",
+                     self.intento / "probador_entrada.json",
+                     self.intento / "prueba_asistida.md"):
             with self.subTest(archivo=ruta.name):
                 self.assertDejaPasar(self.editar(ruta))
 

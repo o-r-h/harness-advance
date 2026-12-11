@@ -118,6 +118,7 @@ flowchart TD
     S -- "aprueba, sin prueba manual" --> X
     S -- "aprueba" --> M["Guion de prueba manual<br/>— el agente se detiene —"]
     M -- "/fase-fallo" --> E
+    M -. "el probador ve fallar un paso<br/>(máx. 2 por fase)" .-> E
     M -- "/fase-ok" --> X["Al cerrar una fase:<br/>reflector → hallazgos.md"]
     E -. "reintentos agotados" .-> Z["escalado → humano"]
     Z --> X
@@ -127,9 +128,9 @@ flowchart TD
     B -. "ticket siguiente" .-> P
 ```
 
-Cada vuelta por el ejecutor es un **intento**. Un fallo de checks, del escéptico o
-de la prueba manual se guarda en `historial_fallos` con su origen (`check`,
-`esceptico` o `humano`), y el intento siguiente recibe el historial completo. Las
+Cada vuelta por el ejecutor es un **intento**. Un fallo de checks, del escéptico, del
+probador o de la prueba manual se guarda en `historial_fallos` con su origen (`check`,
+`esceptico`, `probador` o `humano`), y el intento siguiente recibe el historial completo. Las
 correcciones que pide el hook en vivo no cuentan como intento: son autocorrección.
 
 
@@ -142,6 +143,13 @@ automatizado de la sesión y consultas de solo lectura, y deja `prueba_asistida.
 veredicto**: lo das tú con `/fase-ok` o `/fase-fallo`, después de revisar la
 evidencia y de correr los pasos `humano`. Un paso que el probador marque `simulado` o
 `no ejecutado` no cuenta como pasado.
+
+**Lo que el probador ve fallar no espera por ti.** Si un paso `agente` falla, la fase
+vuelve a corrección con ese fallo anotado (origen `probador`: el paso, lo esperado y lo
+que se vio), igual que cuando falla un check o rechaza el escéptico. Esa devolución no
+gasta un intento del plan, y tiene tope propio: 2 por fase. A la tercera, la falla te
+llega marcada y decides tú, para que un probador que falla sin motivo no deje la fase
+dando vueltas. Aprobar sigue siendo solo tuyo.
 
 Son `humano` los que exigen login, pagar o cobrar, algo que hace el navegador y no la
 página (reabrir una pestaña cerrada), o comparar contra el mockup. El probador no
@@ -619,7 +627,7 @@ rechazados, que propone lo que no es un patrón.
 
 **Fases.** Intentos por fase (`usados/máximo` y estado), las fases escaladas, las que
 reabriste después de escalar, el origen
-de los fallos (`check`, `esceptico`, `humano`), las reglas más violadas y las fases
+de los fallos (`check`, `esceptico`, `probador`, `humano`), las reglas más violadas y las fases
 que el escéptico rechazó en dos o más intentos, con sus razones. Una fase rechazada
 varias veces por razones parecidas es candidata a un check determinista. Una regla muy
 violada puede estar mal escrita o no llegarle a quien la necesita.

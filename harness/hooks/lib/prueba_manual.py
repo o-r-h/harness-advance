@@ -14,6 +14,8 @@ import json
 import re
 from pathlib import Path
 
+from . import contracts
+
 QUIENES = ("agente", "humano")
 # Una celda de tabla cuyo contenido es solo "falla", con o sin énfasis de markdown.
 RE_CELDA_FALLA = re.compile(r"\|\s*[*_`]*falla[*_`]*\s*(?=\|)", re.IGNORECASE)
@@ -42,7 +44,9 @@ ASISTIDA = """
 antes de que te llegue el turno: deja `prueba_asistida.md` y la carpeta `evidencia/`
 junto a este guion. Revisa esa evidencia y ejecuta tú los pasos *humano* ({n_humano}).
 Un paso que el probador marque **simulado** o **no ejecutado** no cuenta como
-pasado: hazlo tú. El veredicto sigue siendo tuyo.
+pasado: hazlo tú. Si el probador ve fallar un paso, la fase vuelve a corrección antes
+de llegarte (a lo sumo {tope} veces por fase; después te llega con la falla marcada).
+Aprobar sigue siendo solo tuyo.
 """
 
 
@@ -120,4 +124,6 @@ def render(fase: dict, intento: int, pasos: list[dict]) -> str:
         url=configuracion.get("url", "(sin URL declarada)"),
         datos=configuracion.get("datos", "(sin datos declarados)"),
         filas="\n".join(filas) or "| 1 | | (sin pasos declarados) | |",
-        asistida=ASISTIDA.format(n_agente=n_agente, n_humano=n_humano) if n_agente else "")
+        asistida=ASISTIDA.format(n_agente=n_agente, n_humano=n_humano,
+                                 tope=contracts.MAX_DEVOLUCIONES_PROBADOR)
+        if n_agente else "")

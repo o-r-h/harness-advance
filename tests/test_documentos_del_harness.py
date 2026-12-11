@@ -8,7 +8,8 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "harness" / "hooks"))
 
 from lib.contracts import (COMPONENTES, DIMENSIONES, TIPOS_OBJECION,  # noqa: E402
-                           validate_auditoria_plan, validate_propuesta_hallazgos)
+                           validate_auditoria_plan, validate_propuesta_hallazgos,
+                           validate_resultado_probador)
 
 
 def leer(*partes: str) -> str:
@@ -453,6 +454,40 @@ class TestProbador(unittest.TestCase):
     def test_lee_la_configuracion_y_respeta_las_prohibidas(self):
         self.assertIn("prueba_asistida.json", self.texto)
         self.assertIn("prohibidas", self.texto)
+
+
+class TestElProbadorDevuelveLaFase(unittest.TestCase):
+    """Lo que el probador vio fallar se registra; aprobar sigue siendo del humano."""
+
+    def setUp(self):
+        self.probador = leer("harness", "agents", "probador.md")
+        self.guion = leer("harness", "skills", "ticket-loop", "references",
+                          "guion-de-prueba.md")
+
+    def test_el_probador_deja_su_resultado_en_json_y_el_ejemplo_cumple_el_contrato(self):
+        self.assertIn("probador_entrada.json", self.probador)
+        bloques = re.findall(r"```json\n(.*?)\n```", self.probador, re.DOTALL)
+        self.assertTrue(bloques, "probador.md no trae un ejemplo JSON")
+        for bloque in bloques:
+            datos = json.loads(bloque)
+            del_agente = {p["numero"] for p in datos["pasos"]}
+            guion = [{"paso": "p", "esperado": "e",
+                      "quien": "agente" if n in del_agente else "humano"}
+                     for n in range(1, max(del_agente) + 1)]
+            with self.subTest(bloque=bloque[:40]):
+                self.assertEqual(validate_resultado_probador(datos, guion), [])
+
+    def test_el_probador_sabe_que_una_falla_suya_devuelve_la_fase(self):
+        self.assertIn("devuelve la fase a corrección", " ".join(self.probador.split()))
+        self.assertIn("solo si lo viste", self.probador)
+
+    def test_el_orquestador_registra_lo_que_diga_el_probador(self):
+        self.assertIn("record-probador --archivo", self.guion)
+        self.assertIn("en_correccion", self.guion)
+
+    def test_el_orquestador_no_filtra_ni_corrige_el_resultado(self):
+        self.assertIn("tal cual", self.guion)
+        self.assertNotIn("el humano decide si es", self.guion)
 
 
 class TestComandoHarnessSetup(unittest.TestCase):

@@ -47,6 +47,8 @@ def _quien(fallo: dict, intento: dict) -> str:
         juicio = intento["veredicto"].get("juicio_esceptico")
         modelo = juicio.get("modelo") if isinstance(juicio, dict) else None
         return "escéptico" + (f" ({modelo})" if modelo else "")
+    if origen == "probador":
+        return "probador, en la prueba asistida"
     if origen == "humano":
         prueba = intento["veredicto"].get("prueba_manual")
         paso = prueba.get("fallo_en_paso") if isinstance(prueba, dict) else None

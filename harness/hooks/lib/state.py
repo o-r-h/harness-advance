@@ -60,11 +60,14 @@ def set_estado(project_root: Path, ticket_id: str, fase_id: str, nuevo: str) -> 
 
 
 def registrar_fallo(project_root: Path, ticket_id: str, fase_id: str, origen: str,
-                    razon: str, correccion: str = "", escalar: bool = False) -> dict:
+                    razon: str, correccion: str = "", escalar: bool = False,
+                    sin_gastar: bool = False) -> dict:
     """Suma el fallo al historial, incrementa el intento y escala si se agotó.
 
     Con `escalar`, la fase escala aunque queden intentos: es la regla de parada, que
-    decide quien registra el fallo."""
+    decide quien registra el fallo. Con `sin_gastar`, el fallo abre otro intento sin
+    consumir los del plan (la fase recibe uno más) y por eso nunca escala: es para
+    quien tiene presupuesto propio, como el probador."""
     if origen not in contracts.ORIGENES:
         raise TransicionInvalida(f"origen de fallo desconocido: {origen}")
     estado = leer_fase(project_root, ticket_id, fase_id)
@@ -83,6 +86,8 @@ def registrar_fallo(project_root: Path, ticket_id: str, fase_id: str, origen: st
         "razon": razon,
         "correccion_aplicada": correccion,
     })
+    if sin_gastar:
+        estado["max_reintentos"] += 1
     if escalar or estado["intento_actual"] >= estado["max_reintentos"]:
         estado["estado"] = "escalado"
     else:

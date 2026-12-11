@@ -149,6 +149,7 @@ aceptan `--project <ruta>`; si no se indica, se usa el proyecto del directorio a
 | `record-auditoria --archivo` | Registra lo que dijo el `auditor` del plan del ticket activo, atado a la huella del plan que juzgó (`auditoria_plan.json`). Rechaza una auditoría que no cumple su contrato, la de otro ticket, una segunda auditoría del mismo plan y cualquiera pasado el tope de 3 rondas desde la última aprobación. Dice si hay que corregir y auditar de nuevo (y cuántas rondas quedan) o si el plan va al humano |
 | `aprobar-plan [--sin-auditar <motivo>]` | El humano aprueba el plan del ticket activo (`/plan-ok`). Valida el plan, imprime el mismo resumen y agrega a `plan_aprobado.json` la huella del plan, la fecha y qué dijo la auditoría. Se rechaza con un anclaje `verificado` que no existe, y con un plan que el auditor no revisó salvo `--sin-auditar <motivo>`, que solo decide el humano. Aprobar un plan que no cambió no agrega nada |
 | `open-fase --fase fase_N` | Abre una fase, o reanuda una `pausada` sin gastar intento. Una fase `escalado` no se abre: la reabre el humano con `reabrir-fase`. Rechaza la apertura si el plan no está aprobado o cambió desde que se aprobó. Rechaza la apertura si una fase de `depende_de` no está aprobada, o si otra fase está corriendo (hay que pausarla o cerrarla). Valida el plan, incluidas las `citas` contra `ticket.md`, e imprime la ruta del requerimiento. La primera vez escribe `base.json` (el commit de apertura y lo que ya estaba sin commitear) e imprime la base del cambio |
+| `record-probador --archivo` | Registra lo que el probador vio en cada paso `agente` del guion (`{"pasos": [{numero, resultado, visto}]}`, con `resultado` en `pasa`, `falla`, `simulado`, `no ejecutado` o `bloqueado`). Solo en `esperando_humano` y con un guion que tenga pasos del probador. Rechaza, sin cambiar nada, si falta o sobra un paso o si una `falla` no dice qué se vio. Escribe `probador.json` en el intento. Con alguna `falla` registra el fallo con origen `probador` (paso, esperado y visto) y la fase pasa a `en_correccion` **sin gastar un intento del plan**: suma uno a `intento_actual` y uno a `max_reintentos`, así que nunca escala. Tope de 2 devoluciones por fase; pasado el tope la falla solo se imprime y decide el humano. Sin fallas la fase sigue en `esperando_humano`. Siempre sale con 0 si el archivo es válido |
 | `pausar-fase [--motivo]` | Pausa la fase activa (solo desde `en_ejecucion`, `en_correccion` o `en_verificacion`) y guarda el motivo en `pausas`. No toca el intento ni el historial de fallos. En `pausada`, `record-veredicto` y `generar-prueba` se rechazan |
 | `reabrir-fase [--fase fase_N] --motivo <texto> [--intentos N]` | El humano devuelve al ciclo una fase `escalado` (`/fase-reabrir`): suma `--intentos` (1 por defecto) a `max_reintentos`, abre el intento siguiente en `en_correccion` y anota fecha, motivo e intento en `reaperturas`. No toca el `historial_fallos`. Sin `--fase` reabre la fase activa. Se rechaza sin motivo, si la fase no está `escalado`, si otra fase está corriendo, o si el plan no está aprobado o cambió desde que se aprobó. Rearma `cierre.md` |
 | `validate --contrato <nombre> --archivo <ruta>` | Valida un JSON contra su contrato (`plan`, `checks`, `veredicto`, `fase_state`, `ticket_context`, `hallazgos`, `prueba_asistida`). Con `plan`, si junto al archivo hay un `ticket.md`, cada cita de `fases[].citas` tiene que aparecer textual en él |
@@ -199,6 +200,7 @@ aceptan `--project <ruta>`; si no se indica, se usa el proyecto del directorio a
             ├── prueba_manual.md       guion de clics
             ├── prueba_pasos.json      los mismos pasos, con su quien, para el probador
             ├── prueba_asistida.md     lo que corrió el probador, paso por paso
+            ├── probador.json          el resultado por paso, registrado por record-probador
             ├── evidencia/             capturas del probador (NN-descripcion.png)
             └── veredicto.json         escéptico + prueba manual
 ```
@@ -364,7 +366,7 @@ terminal (una redirección, `sed -i`, `rm`, `mv`, `tee`, `Set-Content`, un
 `write_text`…): `current.json`, `humano.json`, `ticket_context.json`,
 `ticket_state.json`, `plan_aprobado.json`, `auditoria_plan.json`, `fase_state.json`,
 `base.json`, `base_sucios/`, `hallazgos.json`, `curacion.json`, `cierre.md`,
-`checks.json`, `ensayo.json`, `piezas.json`, `cambio.diff` y `veredicto.json`, dentro de `.harness/`;
+`checks.json`, `ensayo.json`, `probador.json`, `piezas.json`, `cambio.diff` y `veredicto.json`, dentro de `.harness/`;
 y todo `.claude/biblioteca/`. `ticket.md` queda protegido desde que su plan está
 aprobado. Lo que el agente escribe para entregarle algo al CLI tiene otro nombre
 (`*_entrada.json`, `propuesta_*.json`, `plan.json`, `resultado.md`) y no se toca.

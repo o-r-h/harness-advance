@@ -167,7 +167,8 @@ mismo que debilitar un check.
    lista de pasos concretos —clic por clic, con qué debería verse en cada uno,
    ejecutables por alguien que no leyó el código— y córrela:
    `CLI generar-prueba --pasos-json <archivo>`. Si contó pasos del probador, invoca
-   al subagente `probador` como dice ese archivo.
+   al subagente `probador` y registra su resultado con `CLI record-probador`, como
+   dice ese archivo. Si vio fallar un paso, la fase vuelve a corrección: paso 2.
    Si la fase **no** requiere prueba manual y el escéptico aprobó, la fase ya quedó
    `aprobada`: lee `references/cerrar-fase.md` y ejecútalo.
 7. **Detente.** Muestra `prueba_manual.md` y, si existe, el resumen de
