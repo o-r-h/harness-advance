@@ -93,7 +93,8 @@ class TestElEstadoLoEscribeSoloElCli(ConProyecto):
                      self.fase / "base.json", self.fase / "hallazgos.json",
                      self.fase / "base_sucios" / "src" / "x.cs",
                      self.intento / "checks.json", self.intento / "veredicto.json",
-                     self.intento / "cambio.diff", self.intento / "piezas.json"):
+                     self.intento / "cambio.diff", self.intento / "piezas.json",
+                     self.intento / "ensayo.json"):
             with self.subTest(archivo=ruta.name):
                 self.assertBloquea(self.editar(ruta))
 
@@ -250,6 +251,19 @@ class TestLasDecisionesDelHumano(ConProyecto):
         self.assertBloquea(self.bash(comando), "/fase-sin-verificar")
         self.humano_escribe("/fase-sin-verificar no hay dotnet aquí")
         self.assertDejaPasar(self.bash(comando))
+
+    def test_reabrir_una_fase_escalada_lo_decide_el_humano(self):
+        comando = f'{CLI} reabrir-fase --motivo "el criterio estaba mal leído"'
+        self.assertBloquea(self.bash(comando), "/fase-reabrir")
+        self.humano_escribe("/fase-reabrir el criterio estaba mal leído")
+        self.assertDejaPasar(self.bash(comando))
+
+    def test_cuantos_intentos_mas_lo_dice_el_humano(self):
+        self.humano_escribe("/fase-reabrir el criterio estaba mal leído")
+        con_mas = f'{CLI} reabrir-fase --motivo "el criterio estaba mal leído" --intentos 5'
+        self.assertBloquea(self.bash(con_mas), "--intentos")
+        self.humano_escribe("/fase-reabrir el criterio estaba mal leído --intentos 5")
+        self.assertDejaPasar(self.bash(con_mas))
 
     def test_las_decisiones_sobre_la_biblioteca_son_del_humano(self):
         casos = (("resolver-hallazgo --decision ok --id h1", "hallazgo-ok"),

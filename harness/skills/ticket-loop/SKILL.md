@@ -21,6 +21,11 @@ Los archivos de trabajo del ciclo (el veredicto del escéptico, los pasos del gu
 la propuesta del reflector) van **dentro de `.harness/tickets/<id>/`**, nunca en el
 resto del proyecto: ahí contarían como cambio de la fase.
 
+**El estado está en disco, no en la conversación.** Al empezar una sesión, tras una
+compactación o si dudas de dónde quedó el ticket, corre `CLI estado`: dice el plan,
+cada fase, a quién le toca y el siguiente paso.
+Parte de ahí, no de tu memoria de la conversación.
+
 ## Qué leer en cada situación
 
 Estas partes del ciclo viven en archivos aparte, junto a esta skill. **Léelo
@@ -91,12 +96,14 @@ mismo que debilitar un check.
    - el **`historial_fallos` completo** si `intento_actual > 1` — todos los fallos, no
      solo el último: corregir el más reciente reintroduciendo uno viejo es una regresión;
    - las `herramientas_permitidas` de la fase;
-   - estas dos reglas, tal cual:
+   - estas tres reglas, tal cual:
      - **Un check no se pasa debilitándolo.** No relajes `rules.json`, no toques
        `.claude/checks/` ni cambies, saltes o borres un test para que pase. Si crees
        que la comprobación está mal, detente y dilo: lo decide el humano.
      - **Si tras un arreglo real vuelve a fallar por la misma causa, detente** y
        reporta qué intentaste y por qué no alcanzó, en vez de probar variantes.
+     - **Antes de entregar, ensaya:** `CLI run-checks --ensayo` corre los mismos
+       checks y no gasta intento (hasta 3 por intento). Corrige lo que marque.
 
    Mientras trabaja, el hook `PostToolUse` puede devolverle violaciones de reglas.
    **Eso es autocorrección, no un reintento:** que las corrija y siga.
@@ -171,6 +178,10 @@ mismo que debilitar un check.
 
 ## Regla de parada
 
+**Con los checks la aplica el CLI:** un check bloqueante que falla en
+dos entregas seguidas escala la fase aunque queden intentos. El ensayo avisa antes.
+
+Con el escéptico y la prueba manual te toca a ti.
 Antes de lanzar otro intento, compara el fallo nuevo con el `historial_fallos`. Si
 **la causa es la misma que la de un intento anterior** y el arreglo que se hizo era
 real, no gastes otro intento igual: detente y escala al humano con los dos fallos,

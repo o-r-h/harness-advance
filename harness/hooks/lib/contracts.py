@@ -19,6 +19,9 @@ ORIGENES = frozenset({"check", "esceptico", "humano"})
 SEVERIDADES = frozenset({"error", "warning"})
 RESULTADOS_CHECK = frozenset({"ok", "fallo", "error_check"})
 RESULTADOS_PRUEBA = frozenset({"ok", "fallo", "pendiente", "na"})
+# Ensayos de `run-checks --ensayo` por intento, y dónde queda el último.
+MAX_ENSAYOS = 3
+ARCHIVO_ENSAYO = "ensayo.json"
 
 RE_FECHA = re.compile(r"^\d{2}-\d{2}-\d{4}$")
 RE_FASE_ID = re.compile(r"^fase_\d+$")
@@ -428,6 +431,30 @@ def _validar_pausas(data: dict, errores: list[str]) -> None:
         _texto(pausa, "motivo", errores, prefijo)
 
 
+def _validar_reaperturas(data: dict, errores: list[str]) -> None:
+    """`reaperturas` es opcional: una entrada por cada vez que el humano reabrió la
+    fase después de que escaló."""
+    if "reaperturas" not in data:
+        return
+    reaperturas = data["reaperturas"]
+    if not isinstance(reaperturas, list):
+        errores.append("reaperturas: debe ser lista")
+        return
+    for indice, reapertura in enumerate(reaperturas):
+        prefijo = f"reaperturas[{indice}]."
+        if not isinstance(reapertura, dict):
+            errores.append(f"reaperturas[{indice}]: debe ser objeto")
+            continue
+        fecha = reapertura.get("fecha")
+        if not isinstance(fecha, str) or not RE_FECHA.match(fecha):
+            errores.append(f"{prefijo}fecha: formato esperado dd-mm-aaaa")
+        _texto(reapertura, "motivo", errores, prefijo)
+        for campo in ("intentos", "intento"):
+            valor = reapertura.get(campo)
+            if not isinstance(valor, int) or isinstance(valor, bool) or valor < 1:
+                errores.append(f"{prefijo}{campo}: entero mayor o igual a 1")
+
+
 def validate_fase_state(data: dict) -> list[str]:
     if not isinstance(data, dict):
         return ["fase_state: requerido, objeto JSON"]
@@ -447,6 +474,7 @@ def validate_fase_state(data: dict) -> list[str]:
                            "(al excederlo la fase pasa a 'escalado')")
 
     _validar_pausas(data, errores)
+    _validar_reaperturas(data, errores)
 
     historial = data.get("historial_fallos")
     if not isinstance(historial, list):

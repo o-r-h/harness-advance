@@ -4,7 +4,8 @@
 Solo bloquea los estados en que el ciclo está corriendo. 'esperando_humano',
 'escalado' y 'pausada' NO bloquean: en los dos primeros el objetivo es
 precisamente devolverle el turno al humano, y bloquear ahí produciría un bucle;
-la pausa la pidió el humano. Existe también el interruptor de emergencia
+la pausa la pidió el humano. A una fase escalada la frena el CLI, que no le corre
+otro intento hasta que el humano la reabra. Existe también el interruptor de emergencia
 HARNESS_STOP=off, que apaga el hook entero (se lee al abrir la sesión).
 
 Antes de modificar este archivo, revisar docs/hook-payloads.md.
@@ -18,17 +19,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import anfitrion, contracts, harness, state  # noqa: E402
+from lib import anfitrion, contracts, harness, situacion, state  # noqa: E402
 
 BLOQUEANTES = contracts.ESTADOS_EN_CICLO
 
-SIGUIENTE_PASO = {
-    "en_ejecucion": "termina el trabajo de la fase y corre 'cli.py run-checks'",
-    "en_verificacion": "invoca al escéptico y registra su veredicto con "
-                       "'cli.py record-veredicto'",
-    "en_correccion": "aplica la corrección leyendo el historial_fallos completo, "
-                     "y vuelve a correr 'cli.py run-checks'",
-}
+# El mismo texto que dan `estado` y el hook SessionStart.
+SIGUIENTE_PASO = situacion.SIGUIENTE_PASO
 
 
 def _subagente_en_vuelo(payload: dict) -> bool:

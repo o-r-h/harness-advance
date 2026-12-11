@@ -164,6 +164,18 @@ class TestCierre(Base):
         self.assertIn("Estado: **escalado** · intento 1 de 1", texto)
         self.assertIn("sin corrección registrada. La fase escaló sin otro intento.", texto)
 
+    def test_fase_reabierta_tras_escalar(self):
+        self.abrir(max_reintentos=1)
+        self.ejecutor("modulo.txt", "leer\nTODO\n")
+        self.cli("run-checks", codigo=1)
+        self.cli("reabrir-fase", "--motivo", "el TODO era de otra tarea: quítalo")
+        texto = self.texto()
+        self.assertIn("Estado: **en_correccion (fase sin cerrar)** · intento 2 de 2 · "
+                      "1 reapertura(s)", texto)
+        self.assertIn("- Reabierta por el humano para el intento 2: el TODO era de otra "
+                      "tarea: quítalo", texto)
+        self.assertNotIn("La fase escaló sin otro intento.", texto)
+
     def test_fase_sin_prueba_manual_se_cierra_con_el_veredicto(self):
         self.abrir(manual=False)
         self.ejecutor("modulo.txt", "leer\n")

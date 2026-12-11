@@ -60,8 +60,11 @@ def set_estado(project_root: Path, ticket_id: str, fase_id: str, nuevo: str) -> 
 
 
 def registrar_fallo(project_root: Path, ticket_id: str, fase_id: str, origen: str,
-                    razon: str, correccion: str = "") -> dict:
-    """Suma el fallo al historial, incrementa el intento y escala si se agotó."""
+                    razon: str, correccion: str = "", escalar: bool = False) -> dict:
+    """Suma el fallo al historial, incrementa el intento y escala si se agotó.
+
+    Con `escalar`, la fase escala aunque queden intentos: es la regla de parada, que
+    decide quien registra el fallo."""
     if origen not in contracts.ORIGENES:
         raise TransicionInvalida(f"origen de fallo desconocido: {origen}")
     estado = leer_fase(project_root, ticket_id, fase_id)
@@ -80,7 +83,7 @@ def registrar_fallo(project_root: Path, ticket_id: str, fase_id: str, origen: st
         "razon": razon,
         "correccion_aplicada": correccion,
     })
-    if estado["intento_actual"] >= estado["max_reintentos"]:
+    if escalar or estado["intento_actual"] >= estado["max_reintentos"]:
         estado["estado"] = "escalado"
     else:
         estado["intento_actual"] += 1
@@ -97,11 +100,41 @@ def aprobar_fase(project_root: Path, ticket_id: str, fase_id: str) -> dict:
             f"la fase {fase_id} está pausada: reanúdala antes de aprobarla")
     if estado["estado"] == "escalado":
         raise TransicionInvalida(
-            f"la fase {fase_id} está escalada: requiere intervención humana explícita")
+            f"la fase {fase_id} está escalada: no se aprueba hasta que el humano la "
+            "reabra con /fase-reabrir y un intento nuevo pase la verificación")
     estado["estado"] = "aprobada"
     guardado = _guardar(project_root, ticket_id, estado)
     _anotar_ticket(project_root, ticket_id, fase_actual=None, aprobada=fase_id)
     return guardado
+
+
+def reabrir_fase(project_root: Path, ticket_id: str, fase_id: str, motivo: str,
+                 fecha: str, intentos: int = 1) -> dict:
+    """Devuelve al ciclo una fase escalada, con `intentos` más.
+
+    Es la única salida de 'escalado' y la decide el humano. El historial de fallos no
+    se toca, y el motivo queda anotado: es lo que cambia en el intento que sigue.
+    """
+    estado = leer_fase(project_root, ticket_id, fase_id)
+    if estado is None:
+        raise TransicionInvalida(f"la fase {fase_id} no está abierta")
+    if estado["estado"] != "escalado":
+        raise TransicionInvalida(
+            f"la fase {fase_id} está en estado '{estado['estado']}': solo se reabre una "
+            "fase escalada")
+    if not isinstance(motivo, str) or not motivo.strip():
+        raise TransicionInvalida(
+            f"reabrir la fase {fase_id} exige un motivo: qué cambia en el intento que "
+            "sigue para que no repita los fallos del historial")
+    if not isinstance(intentos, int) or isinstance(intentos, bool) or intentos < 1:
+        raise TransicionInvalida("al reabrir una fase se le da al menos un intento más")
+    estado["max_reintentos"] += intentos
+    estado["intento_actual"] += 1
+    estado["estado"] = "en_correccion"
+    estado.setdefault("reaperturas", []).append(
+        {"fecha": fecha, "motivo": motivo.strip(), "intentos": intentos,
+         "intento": estado["intento_actual"]})
+    return _guardar(project_root, ticket_id, estado)
 
 
 def marcar_fase_actual(project_root: Path, ticket_id: str, fase_id: str) -> None:

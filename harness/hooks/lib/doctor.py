@@ -24,8 +24,13 @@ HOOKS = (("PostToolUse", "check_rules.py"), ("Stop", "gate_phase.py"))
 # nadie edite el estado a mano ni tome una decisión del humano depende del prompt.
 GUARDIA, MARCA = ("PreToolUse", "guard_state.py"), ("UserPromptSubmit", "human_mark.py")
 SOLO_PROMPT = ("el estado y las decisiones del humano se protegen solo por el prompt")
+# También solo en Claude Code. Sin él nada se rompe: la sesión nueva no arranca sabiendo
+# dónde quedó el ticket y hay que pedírselo al subcomando `estado`.
+ARRANQUE = ("SessionStart", "session_start.py")
+SIN_ARRANQUE = ("una sesión nueva no arranca sabiendo dónde quedó el ticket: se le pide "
+                "con el subcomando 'estado' del CLI")
 PIEZAS = ("hooks/cli.py", "hooks/check_rules.py", "hooks/gate_phase.py",
-          "hooks/guard_state.py", "hooks/human_mark.py",
+          "hooks/guard_state.py", "hooks/human_mark.py", "hooks/session_start.py",
           "agents/skeptic.md", "agents/reflector.md", "agents/curador.md",
           "agents/probador.md", "agents/auditor.md", "skills/ticket-loop/SKILL.md",
           "skills/task-planner/SKILL.md", "commands/fase.md", "commands/ticket-abrir.md")
@@ -133,6 +138,9 @@ def _hooks(settings: Path, anfitrion_: str | None = None) -> list[Linea]:
                        "nada que hacer por ahora: falta capturar el payload de PreToolUse "
                        "en ZCode (docs/hook-payloads.md)"))
         return lineas
+    lineas.append(registrado(*ARRANQUE) or
+                  (AVISO, f"el hook {ARRANQUE[0]} ({ARRANQUE[1]}) no está registrado: "
+                          f"{SIN_ARRANQUE}", DESPLIEGA))
     guardia, marca = registrado(*GUARDIA), registrado(*MARCA)
     lineas.append(guardia or (AVISO, f"el hook {GUARDIA[0]} ({GUARDIA[1]}) no está "
                                      f"registrado: {SOLO_PROMPT}", DESPLIEGA))

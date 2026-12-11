@@ -19,7 +19,8 @@ El harness registra los mismos dos hooks en los dos anfitriones: `check_rules.py
 `PostToolUse` y `gate_phase.py` en `Stop`. Leen los mismos nombres de campo. En Claude
 Code registra además `guard_state.py` en `PreToolUse` y `human_mark.py` en
 `UserPromptSubmit`, cuyos payloads **todavía no están capturados**
-([más abajo](#pretooluse-y-userpromptsubmit-sin-capturar)). Lo que
+([más abajo](#pretooluse-y-userpromptsubmit-sin-capturar)), y `session_start.py` en
+`SessionStart`, [también sin capturar](#sessionstart-sin-capturar). Lo que
 cambia es cómo se registran y cómo un hook le responde al modelo:
 [los dos anfitriones, lado a lado](#los-dos-anfitriones-lado-a-lado).
 
@@ -187,6 +188,45 @@ configuración de los hooks"), pero no se capturó qué reciben ni cómo se nieg
 herramienta: en `PostToolUse` un exit 2 corta el turno en vez de avisar. Por eso
 `registrar_hooks.py` no registra allí estos dos hooks, y `doctor` avisa que en ZCode
 el estado y las decisiones del humano se protegen solo por el prompt.
+
+### `SessionStart` (sin capturar)
+
+> **Esto también sale de la documentación de hooks de Claude Code, leída el
+> 11-12-2026, no de una captura.** Hay que capturarlo tras desplegar, igual que los
+> dos de arriba.
+
+`session_start.py` imprime la hoja del subcomando `estado` cuando hay un ticket
+activo. Lo que usa, y de dónde sale:
+
+| Campo | Uso | Respaldo |
+|---|---|---|
+| `cwd` | Dónde está el proyecto | Capturado en `PostToolUse` y `Stop` |
+| `session_id` | Saber si la fase en ciclo la conducía otra sesión | Capturado en `PostToolUse` y `Stop` |
+| `source` | Cómo arrancó la sesión: `startup`, `resume`, `clear`, `compact` o `fork`. Con `compact` cambia la última línea de la hoja | Documentación |
+
+Cómo responde:
+
+- **El stdout con exit 0 entra al contexto del modelo** antes del primer mensaje. La
+  forma JSON (`hookSpecificOutput.additionalContext`) es equivalente; el harness usa
+  la primera.
+- **Tope de 10.000 caracteres**: por encima, Claude Code guarda la salida en un
+  archivo y deja una vista previa. La hoja recorta títulos y razones de fallo y queda
+  muy por debajo.
+- **No puede bloquear.** Con exit 2 la sesión arranca igual y el stderr lo ve solo el
+  usuario. Por eso el hook, ante cualquier error, sale con 0 y sin texto.
+- **El `matcher` casa con `source`.** Se registra con `""`, que casa con todos: corre
+  al abrir, al reanudar, tras `/clear` y tras compactar.
+- **No documentado:** si el usuario ve en la interfaz lo que el hook imprime, y si el
+  evento corre dentro de los subagentes. Si corriera, el subagente recibiría la hoja
+  de más: no cambia nada en disco.
+
+Qué capturar para cerrar esto: un `SessionStart` con `source` `startup` y otro con
+`compact`.
+
+**ZCode:** admite el evento, pero no se capturó qué recibe ni cómo le llega al modelo
+lo que imprime (en `PostToolUse` no es el stdout plano, es `additionalContext`). No se
+registra allí: el estado se pide con el subcomando `estado`, que la skill manda a
+correr al empezar una sesión.
 
 ## ZCode (macOS, ZCode 4.1.2)
 
@@ -400,6 +440,7 @@ dos entradas sin tocar el resto del archivo.
 | `transcript_path` | La transcripción de la sesión | Un temporario que se borra al terminar el hook |
 | Subagentes | Informados en `Stop` mientras corren | Corren en segundo plano y `Stop` no los nombra |
 | Guardia del estado y marca del humano (`PreToolUse`, `UserPromptSubmit`) | Registradas; payload de la documentación, sin capturar | No se registran |
+| Estado del ticket al arrancar la sesión (`SessionStart`) | Registrado; payload de la documentación, sin capturar | No se registra: se pide con `estado` |
 
 Lo que cambia entre los dos vive en `harness/hooks/lib/anfitrion.py`: el resto del
 harness no sabe en cuál corre.

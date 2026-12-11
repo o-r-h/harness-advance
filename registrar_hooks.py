@@ -30,13 +30,16 @@ from lib.anfitrion import ANFITRIONES, CLAUDE, ZCODE, actual  # noqa: E402
 # (evento, matcher, archivo, anfitriones) de cada hook del harness. La guardia del
 # estado y la marca del humano van solo en Claude Code: en ZCode no se capturó qué
 # recibe un PreToolUse ni cómo se le niega una herramienta, y registrarlos a ciegas
-# podría dejar la sesión sin herramientas (docs/hook-payloads.md).
+# podría dejar la sesión sin herramientas (docs/hook-payloads.md). El estado al
+# arrancar tampoco: no se capturó cómo le llega al modelo lo que imprime un
+# SessionStart de ZCode; allí se pide con el subcomando `estado`.
 TABLA = (
     ("PostToolUse", "Edit|Write|MultiEdit", "check_rules.py", ANFITRIONES),
     ("Stop", "", "gate_phase.py", ANFITRIONES),
     ("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell", "guard_state.py",
      (CLAUDE,)),
     ("UserPromptSubmit", "", "human_mark.py", (CLAUDE,)),
+    ("SessionStart", "", "session_start.py", (CLAUDE,)),
 )
 
 

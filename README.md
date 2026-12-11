@@ -60,15 +60,25 @@ Reglas que lo sostienen:
   congelado: si cambia, hay que aprobarlo de nuevo.
 - **Lo que es tuyo no lo puede hacer el agente** (Claude Code): un hook no deja
   editar a mano el estado del harness, ni correr una decisión tuya —aprobar el plan,
-  dar por buena la prueba, seguir sin verificar, decidir sobre una lección— si en ese
-  turno no escribiste tú el comando. Cierra el camino fácil, no es una caja fuerte.
+  dar por buena la prueba, seguir sin verificar, reabrir una fase escalada, decidir
+  sobre una lección— si en ese turno no escribiste tú el comando. Cierra el camino
+  fácil, no es una caja fuerte.
 - **El plan lo revisa alguien que no lo escribió**: un script comprueba que cada
   anclaje `verificado` exista, y el subagente `auditor` lee el requerimiento, el plan
   y el código citado sin el historial del planner, y objeta con evidencia. El ir y
   venir entre los dos tiene tope de 3 rondas; lo que quede sin resolver te llega a ti.
 - **La fase no se cierra sin la puerta humana**: el hook `Stop` impide terminar el
   turno con una fase a medio ciclo.
-- **Los reintentos tienen límite**: al agotarse, la fase pasa a `escalado` y vuelve al humano.
+- **Los reintentos tienen límite**: al agotarse, la fase pasa a `escalado` y vuelve al humano,
+  que decide si la reabre con `/fase-reabrir`.
+- **Un intento no se gasta en lo que un script ya sabe**: antes de entregar, el ejecutor
+  ensaya los checks (`run-checks --ensayo`, hasta 3 veces por intento) sin gastar intento.
+  Y si el mismo check falla en dos entregas seguidas, el CLI escala la fase sin esperar
+  a que se agoten: insistir no lo estaba arreglando.
+- **El estado está en disco, no en la conversación**: `/estado` dice el plan, cada fase,
+  a quién le toca y el siguiente paso, leyendo solo `.harness/`. En Claude Code una
+  sesión nueva lo recibe al arrancar (y también tras `/clear` o una compactación), así
+  que puedes cerrar la sesión al terminar una fase y abrir la siguiente en limpio.
 
 
 ## Qué trae la versión harness advance
@@ -111,6 +121,7 @@ flowchart TD
     M -- "/fase-ok" --> X["Al cerrar una fase:<br/>reflector → hallazgos.md"]
     E -. "reintentos agotados" .-> Z["escalado → humano"]
     Z --> X
+    Z -. "/fase-reabrir" .-> E
     X --> H["/hallazgo-ok · /hallazgo-editar · /hallazgo-no"]
     H --> B[("biblioteca")]
     B -. "ticket siguiente" .-> P
@@ -371,8 +382,9 @@ regenera desde `.claude/agents/`, que es donde se edita un agente.
 
    Además registra los hooks en la configuración del anfitrión: `check_rules.py` y
    `gate_phase.py` en los dos, y en Claude Code también `guard_state.py` y
-   `human_mark.py` (la guardia del estado y de tus decisiones). Dice qué hizo con cada
-   uno, y dice qué hizo con cada uno. Solo agrega lo que falta: no
+   `human_mark.py` (la guardia del estado y de tus decisiones) y `session_start.py`
+   (el estado del ticket al arrancar la sesión). Dice qué hizo con cada uno. Solo
+   agrega lo que falta: no
    toca tus otros hooks ni el resto del archivo, y si lo modifica deja antes un respaldo
    (`settings.json.bak-dd-mm-aaaa-HHMMSS`; en ZCode, `config.json.bak-…`). Si el archivo
    no es un JSON válido, no lo toca y el despliegue falla. En ZCode deja además
@@ -399,9 +411,11 @@ ver [Crear el perfil de un proyecto nuevo](docs/tecnico.md#crear-el-perfil-de-un
 | `/ticket-abrir <requerimiento o ruta .md>` | Empezar un ticket: pide número, desarrollador y fecha, y genera el plan |
 | `/plan-ok [sin-auditar <motivo>]` | Aprobar el plan del ticket, después de leer `plan.md` y el resumen que muestra el agente (por fase: checks, prueba manual y reintentos, con aviso de las fases que se cierran sin humano o sin checks, y las objeciones del auditor que sigan sin resolver). Sin esto no se abre ninguna fase. Si el plan cambia después, hay que aprobarlo de nuevo. `sin-auditar <motivo>` aprueba un plan que el auditor no revisó; lo decides solo tú |
 | `/fase fase_N` | Correr el ciclo completo de una fase; termina en el guion de prueba manual |
+| `/estado` | Ver dónde quedó el ticket activo: el plan, cada fase con su estado e intento, a quién le toca y el siguiente paso. Solo lee. Sirve al volver de un descanso o al abrir una sesión nueva; al cerrar una fase conviene abrir la siguiente en una sesión nueva (o tras `/clear`), y esto es lo que la pone al día |
 | `/fase-pausa ["<motivo>"]` | Pausar la fase activa para conversar de otra cosa o cerrar el día. Se retoma con `/fase fase_N` sin gastar intento. Si entretanto abriste otro ticket, reábrelo primero con el mismo id y los datos de su `ticket_context.json`, sin replanificar |
 | `/fase-ok` | La prueba manual pasó. Cierra la fase y llama al reflector |
 | `/fase-sin-verificar <motivo>` | `run-checks` salió con 3 porque un check no pudo correr, y decides seguir sin esa verificación. El motivo queda en `checks.json` y el escéptico lo lee |
+| `/fase-reabrir [fase_N] "<qué cambia>" [--intentos N]` | Reabrir una fase que quedó `escalado`. Le da un intento más (o los que digas) y anota tu indicación, que es de donde arranca ese intento; el historial de fallos se conserva. Es la única salida de `escalado` y el agente no puede correrla por su cuenta. Si corregiste algo a mano, úsalo igual: el intento nuevo pasa por los checks, el escéptico y tu prueba |
 | `/fase-fallo <paso> "<qué pasó>"` | La prueba manual falló en ese paso; arranca el intento siguiente |
 | `/hallazgo-ok <ref>` | Aprobar un hallazgo |
 | `/hallazgo-editar <ref> "<lección>"` | Corregir y aprobar un hallazgo |
@@ -603,7 +617,8 @@ reincidencias y cuántos son tuyos; los **propuestos sin resolver**, con su refe
 con su motivo. Muchos editados sugieren que el reflector redacta mal; muchos
 rechazados, que propone lo que no es un patrón.
 
-**Fases.** Intentos por fase (`usados/máximo` y estado), las fases escaladas, el origen
+**Fases.** Intentos por fase (`usados/máximo` y estado), las fases escaladas, las que
+reabriste después de escalar, el origen
 de los fallos (`check`, `esceptico`, `humano`), las reglas más violadas y las fases
 que el escéptico rechazó en dos o más intentos, con sus razones. Una fase rechazada
 varias veces por razones parecidas es candidata a un check determinista. Una regla muy
@@ -644,9 +659,14 @@ Deuda
 | `editar un hallazgo exige --texto …` | `/hallazgo-editar` sin la lección corregida |
 | `no hay fase activa: corre 'open-fase'` | `/hallazgo` fuera de una fase |
 | `N check(s) no pudieron correr: …` (exit 3) | Un check reventó o le faltó algo para correr (el compilador, su `.py`, la base de la fase). No es un fallo del código: no gasta intento y la fase no avanza. Arregla lo que le faltó y repite `run-checks`; si no se puede, tú decides seguir sin esa verificación con `/fase-sin-verificar <motivo>` (queda registrado y el escéptico lo ve) |
-| `'…' es una decisión del humano: solo corre cuando él escribe /…` | El agente intentó aprobar el plan, dar por buena la prueba, seguir sin verificar o decidir sobre una lección sin que tú lo pidieras en ese turno (solo Claude Code). Si quieres hacerlo, escribe tú el comando; vale para ese turno, no para el siguiente |
+| `'…' es una decisión del humano: solo corre cuando él escribe /…` | El agente intentó aprobar el plan, dar por buena la prueba, seguir sin verificar, reabrir una fase escalada o decidir sobre una lección sin que tú lo pidieras en ese turno (solo Claude Code). Si quieres hacerlo, escribe tú el comando; vale para ese turno, no para el siguiente |
 | `… lo escribe solo el CLI del harness` | El agente intentó editar a mano el estado (`fase_state.json`, `checks.json`, `veredicto.json`, las aprobaciones, la biblioteca). No hay nada que arreglar: el hook lo impidió |
 | `la fase '…' es de solo lectura` | El plan no le dio `edit` a esa fase en `herramientas_permitidas` y el agente quiso modificar un archivo. Si la fase tenía que escribir, es un cambio de plan: se corrige y lo apruebas de nuevo |
+| `la fase '…' está escalada (agotó sus N intentos)` | `/fase` sobre una fase que agotó sus intentos. No corre otro sola: decide tú con `/fase-reabrir "<qué cambia>"` |
+| `solo se reabre una fase escalada` | `/fase-reabrir` sobre una fase que no escaló. Si está pausada, se retoma con `/fase fase_N` |
+| `reabrir la fase … exige un motivo` | `/fase-reabrir` sin decir qué cambia en el intento que sigue |
+| `ya van 3 ensayos en el intento N` | El ejecutor agotó los ensayos de checks de ese intento. Lo que sigue es entregar con `run-checks`, que sí cuenta |
+| `Regla de parada: … falló en dos entregas seguidas` | El mismo check bloqueante hizo fallar dos entregas seguidas y la fase escaló aunque quedaban intentos. Mira el reporte del agente y decide: `/fase-reabrir "<qué cambia>"`, cambiar el plan o dejarla escalada |
 | `el plan de '…' no está aprobado` | Nadie aprobó el plan todavía, o es un ticket abierto antes de esta versión. Léelo y corre `/plan-ok` |
 | `este plan no pasó por el auditor` | El plan cambió después de la auditoría, o nunca se auditó (un ticket abierto antes de esta versión). Pídele al agente que lo audite, o apruébalo tú con `/plan-ok sin-auditar <motivo>` |
 | `el anclaje '…' está marcado 'verificado' pero …` | El plan cita como leído un archivo o una línea que no existe. El planner corrige la referencia o lo marca `por_confirmar` |

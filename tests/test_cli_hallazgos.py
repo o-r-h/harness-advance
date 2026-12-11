@@ -99,6 +99,25 @@ class TestRecordHallazgos(Base):
         state.set_estado(self.root, TICKET, "fase_1", "escalado")
         self.assertEqual(self.proponer().returncode, 0)
 
+    def test_una_fase_reabierta_admite_otra_ronda_sin_pisar_lo_resuelto(self):
+        self.preparar(cerrar=False)
+        for n in range(3):
+            state.registrar_fallo(self.root, TICKET, "fase_1", "esceptico", f"rechazo {n}")
+        self.proponer(2)
+        self.resolver("--id", "h1", "--decision", "ok")
+        state.reabrir_fase(self.root, TICKET, "fase_1", "criterio mal leído", "11-12-2026")
+        state.aprobar_fase(self.root, TICKET, "fase_1")
+
+        resultado = self.proponer(1)
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        items = self.guardados()["hallazgos"]
+        self.assertEqual([(h["id"], h["estado"]) for h in items],
+                         [("h1", "aprobado"), ("h3", "propuesto")])
+        # La ronda nueva es una por reapertura: sin otra, lo resuelto no se reescribe.
+        self.assertEqual(self.proponer(1).returncode, 0)
+        self.resolver("--id", "h4", "--decision", "no", "--motivo", "ya está cubierto")
+        self.assertEqual(self.proponer(1).returncode, 1)
+
     def test_no_reescribe_hallazgos_ya_resueltos(self):
         self.preparar()
         self.proponer(2)

@@ -21,7 +21,7 @@ from lib import (anfitrion, biblioteca, checks, cierre as lib_cierre, contracts,
                  harness, piezas as lib_piezas, plan_aprobado, plugins, prueba_asistida,
                  anclajes, auditoria_plan,
                  prueba_manual,
-                 senales, state, verificacion)
+                 senales, situacion, state, verificacion)
 import report  # noqa: E402
 
 VALIDADORES = {
@@ -176,6 +176,10 @@ def cmd_open_fase(args) -> int:
                           f"que está en estado '{actual}' y no 'aprobada'")
 
     existente = state.leer_fase(raiz, ticket_id, fase["id"])
+    if existente is not None and existente["estado"] == "escalado":
+        return _error(f"la fase '{fase['id']}' está escalada (agotó sus "
+                      f"{existente['max_reintentos']} intentos): no corre otro intento "
+                      f"hasta que el humano la reabra con /fase-reabrir <motivo>")
     if existente is not None and existente["estado"] == "pausada":
         estado = state.reanudar_fase(raiz, ticket_id, fase["id"])
         resumen = f"reanudada en estado '{estado['estado']}'"
@@ -187,6 +191,9 @@ def cmd_open_fase(args) -> int:
     base = _guardar_base(raiz, harness.fase_dir(raiz, ticket_id, fase["id"]))
     print(f"Fase {fase['id']} {resumen}, "
           f"intento {estado['intento_actual']}/{estado['max_reintentos']}")
+    reapertura = (estado.get("reaperturas") or [None])[-1]
+    if reapertura and reapertura["intento"] == estado["intento_actual"]:
+        print(f"Reabierta por el humano para este intento: {reapertura['motivo']}")
     if base.get("commit"):
         print(f"Base del cambio: {base['commit']} (el diff de la fase lo escribe "
               f"'run-checks' en {ARCHIVO_DIFF})")
@@ -439,6 +446,43 @@ def cmd_pausar_fase(args) -> int:
     return 0
 
 
+def cmd_reabrir_fase(args) -> int:
+    raiz = resolver_proyecto(args.project)
+    activo = _leer_ticket_activo(raiz)
+    if activo is None:
+        return _error("no hay ticket activo: corre primero 'open-ticket'")
+    ticket_id, _ = activo
+    fase_id = args.fase or (harness.read_current(raiz) or {}).get("fase_id")
+    if not fase_id:
+        return _error("no hay fase activa: di cuál reabrir con --fase fase_N")
+
+    corriendo = _fase_corriendo(raiz)
+    if corriendo and corriendo[1] != fase_id:
+        return _error(f"la fase '{corriendo[1]}' está en estado '{corriendo[2]}': pausala "
+                      f"con /fase-pausa o ciérrala antes de reabrir '{fase_id}'")
+    plan, _, error = _plan_del_ticket(raiz, ticket_id)
+    if plan is None:
+        return _error(error)
+    sin_aprobar = _plan_sin_aprobar(raiz, ticket_id, plan)
+    if sin_aprobar:
+        return _error(sin_aprobar)
+    if not any(f["id"] == fase_id for f in plan["fases"]):
+        return _error(f"la fase '{fase_id}' no existe en plan.json")
+
+    estado = state.reabrir_fase(raiz, ticket_id, fase_id, args.motivo or "", _hoy(),
+                                args.intentos)
+    harness.write_current(raiz, ticket_id, fase_id)
+    state.marcar_fase_actual(raiz, ticket_id, fase_id)
+    _actualizar_cierre(raiz, ticket_id, fase_id, solo_cerrada=False)
+    dados = estado["reaperturas"][-1]["intentos"]
+    print(f"Fase {fase_id} reabierta en estado '{estado['estado']}', intento "
+          f"{estado['intento_actual']}/{estado['max_reintentos']} "
+          f"({dados} intento(s) más)")
+    print(f"Motivo: {estado['reaperturas'][-1]['motivo']}")
+    print(f"Para retomarla: /fase {fase_id} (ticket {ticket_id})")
+    return 0
+
+
 # Lo que el harness escribe en el proyecto mientras una fase está abierta: no es
 # parte del cambio de la fase, así que no mueve la huella.
 FUERA_DE_LA_HUELLA = (".harness/", ".claude/biblioteca/",
@@ -534,6 +578,74 @@ def _cambio_desde_los_checks(raiz: Path, carpeta: Path) -> str:
     return ", ".join(cambios[:8]) + (f" y {len(cambios) - 8} más" if len(cambios) > 8 else "")
 
 
+# Cuántas veces puede el ejecutor correr los checks sin entregar, por intento. Con tope:
+# sin él, un fallo de check nunca costaría nada y el ciclo no tendría dónde parar.
+MAX_ENSAYOS = contracts.MAX_ENSAYOS
+ARCHIVO_ENSAYO = contracts.ARCHIVO_ENSAYO
+
+
+def _bloqueantes_de(archivo: Path) -> set[str]:
+    """Los ids de los checks que fallaron con severidad 'error' en ese checks.json."""
+    try:
+        datos = harness.read_json(archivo) if archivo.is_file() else {}
+    except (OSError, ValueError):
+        return set()
+    checks_previos = datos.get("checks") if isinstance(datos, dict) else None
+    return {str(c.get("id")) for c in checks_previos or []
+            if isinstance(c, dict) and c.get("resultado") == "fallo"
+            and c.get("severidad") == "error"}
+
+
+def _fallaron_en_la_entrega_anterior(raiz: Path, ticket_id: str, estado: dict) -> set[str]:
+    """Los checks que hicieron fallar la entrega del intento anterior.
+
+    Es con lo que se compara la regla de parada. Una reapertura corta la cuenta: el
+    intento que abrió el humano no repite nada."""
+    intento = estado["intento_actual"]
+    reapertura = (estado.get("reaperturas") or [None])[-1]
+    if intento < 2 or (reapertura and reapertura.get("intento") == intento):
+        return set()
+    return _bloqueantes_de(
+        harness.intento_dir(raiz, ticket_id, estado["fase_id"], intento - 1) / "checks.json")
+
+
+def _ensayos_hechos(destino: Path) -> int:
+    try:
+        numero = harness.read_json(destino / ARCHIVO_ENSAYO).get("numero")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return numero if isinstance(numero, int) and not isinstance(numero, bool) else 0
+
+
+def _cerrar_ensayo(destino: Path, resultado: dict, numero: int, bloqueantes: list[dict],
+                   sin_correr: list[dict], ya_fallaron: set[str]) -> int:
+    """Un ensayo dice lo mismo que diría la entrega y no mueve nada: ni el intento, ni
+    el estado de la fase, ni el `checks.json` que juzga el escéptico."""
+    harness.write_json(destino / ARCHIVO_ENSAYO, {**resultado, "numero": numero})
+    print(f"ENSAYO {numero}/{MAX_ENSAYOS}: {resultado['resultado']} — {len(bloqueantes)} "
+          f"error(es) bloqueante(s); no se gastó intento ni se entregó la fase → "
+          f"{destino / ARCHIVO_ENSAYO}")
+    for h in (bloqueantes + sin_correr)[:20]:
+        detalle = (str(h.get("detalle") or "").strip().splitlines() or ["?"])[-1]
+        marca = " (no pudo correr)" if h.get("resultado") == "error_check" else ""
+        print(f"  - {h['id']}{marca}: {detalle}")
+    repetidos = sorted(ya_fallaron & {h["id"] for h in bloqueantes})
+    if repetidos:
+        print(f"Aviso: {', '.join(repetidos)} ya falló en el intento anterior. Si vuelve a "
+              f"fallar al entregar, la fase escala aunque queden intentos.")
+    quedan = MAX_ENSAYOS - numero
+    if bloqueantes:
+        print(f"Corrige y vuelve a ensayar ({quedan} ensayo(s) más en este intento), o "
+              f"entrega con 'run-checks'.")
+        return 1
+    if sin_correr:
+        print("Hay checks que no pudieron correr: al entregar con 'run-checks' la fase "
+              "no avanza hasta que corran o el humano acepte seguir sin ellos.")
+        return 3
+    print("Limpio. Entrega con 'run-checks'.")
+    return 0
+
+
 def cmd_run_checks(args) -> int:
     raiz = resolver_proyecto(args.project)
     activa = _fase_activa(raiz)
@@ -543,6 +655,19 @@ def cmd_run_checks(args) -> int:
     if estado["estado"] not in EN_CICLO:
         return _error(f"la fase '{fase['id']}' está en estado '{estado['estado']}': los "
                       f"checks se corren mientras la fase está en ejecución o en corrección")
+    ensayo = bool(getattr(args, "ensayo", False))
+    destino = harness.intento_dir(raiz, ticket_id, fase["id"], estado["intento_actual"])
+    if ensayo:
+        if (args.aceptar_sin_verificar or "").strip():
+            return _error("--ensayo no entrega la fase: --aceptar-sin-verificar solo vale "
+                          "al entregar con 'run-checks'")
+        if estado["estado"] == "en_verificacion":
+            return _error(f"la fase '{fase['id']}' está en estado 'en_verificacion': ya se "
+                          f"entregó; se ensaya mientras se ejecuta o se corrige")
+        if _ensayos_hechos(destino) >= MAX_ENSAYOS:
+            return _error(f"ya van {MAX_ENSAYOS} ensayos en el intento "
+                          f"{estado['intento_actual']}: el siguiente paso es entregar con "
+                          f"'run-checks', que sí cuenta")
     sin_aprobar = _plan_sin_aprobar(raiz, ticket_id)
     if sin_aprobar:
         return _error(sin_aprobar)
@@ -611,7 +736,11 @@ def cmd_run_checks(args) -> int:
         return _error("checks.json generado es inválido (bug del harness): "
                       + "; ".join(errores_contrato))
 
-    destino = harness.intento_dir(raiz, ticket_id, fase["id"], estado["intento_actual"])
+    ya_fallaron = _fallaron_en_la_entrega_anterior(raiz, ticket_id, estado)
+    if ensayo:
+        return _cerrar_ensayo(destino, resultado, _ensayos_hechos(destino) + 1,
+                              bloqueantes, sin_correr, ya_fallaron)
+
     harness.write_json(destino / "checks.json", resultado)
     _guardar_foto_de_piezas(raiz, fase, destino)
     print(f"checks: {resultado['resultado']} — {len(bloqueantes)} error(es) bloqueante(s), "
@@ -652,9 +781,19 @@ def cmd_run_checks(args) -> int:
         state.set_estado(raiz, ticket_id, fase["id"], "en_verificacion")
         return 0
     razon = "; ".join(f"{h['id']}: {h.get('detalle', '')}" for h in bloqueantes)
-    nuevo = state.registrar_fallo(raiz, ticket_id, fase["id"], "check", razon)
+    # Regla de parada: el mismo check en dos entregas seguidas dice que insistir no lo
+    # arregla. Lo decide una comparación de ids, no la memoria del modelo.
+    repetidos = sorted(ya_fallaron & {h["id"] for h in bloqueantes})
+    if repetidos:
+        razon += f" — repite el fallo del intento anterior en: {', '.join(repetidos)}"
+    nuevo = state.registrar_fallo(raiz, ticket_id, fase["id"], "check", razon,
+                                  escalar=bool(repetidos))
     print(f"Fallo registrado. Estado: {nuevo['estado']}, "
           f"intento {nuevo['intento_actual']}/{nuevo['max_reintentos']}")
+    if repetidos:
+        print(f"Regla de parada: {', '.join(repetidos)} falló en dos entregas seguidas. "
+              f"La fase escala sin gastar los intentos que quedaban: el humano decide "
+              f"si la reabre con /fase-reabrir y qué cambia.")
     _decir_cierre(raiz, ticket_id, fase["id"])
     return 1
 
@@ -1020,16 +1159,21 @@ def cmd_record_hallazgos(args) -> int:
             return _error(f"la propuesta dice que hallazgos[{i}] reincide en "
                           f"{_fuera_de_entradas(raiz, ref)}")
 
+    # Cada reapertura abre una ronda: la fase vuelve a cerrarse y el reflector vuelve
+    # a proponer, sin tocar lo que el humano ya resolvió en las rondas anteriores.
+    ronda = len(estado.get("reaperturas") or [])
     previo = lib_hallazgos.leer(raiz, ticket_id, fase_id)
     existentes = (previo or {}).get("hallazgos", [])
-    if any(h.get("origen") != "humano" and h.get("estado") != "propuesto" for h in existentes):
+    if any(h.get("origen") != "humano" and h.get("estado") != "propuesto"
+           and h.get("ronda", 0) == ronda for h in existentes):
         return _error(f"la fase '{fase_id}' ya tiene hallazgos resueltos: no se "
                       f"reescriben para no pisar tus decisiones")
 
-    # Los del humano se conservan; los del reflector aún propuestos se reemplazan.
-    # La numeración sigue al id más alto que hubo, incluso de los reemplazados: un hN
-    # que el humano ya vio nunca pasa a nombrar otra lección.
-    items = [h for h in existentes if h.get("origen") == "humano"]
+    # Los del humano y los ya resueltos se conservan; los del reflector aún propuestos
+    # se reemplazan. La numeración sigue al id más alto que hubo, incluso de los
+    # reemplazados: un hN que el humano ya vio nunca pasa a nombrar otra lección.
+    items = [h for h in existentes
+             if h.get("origen") == "humano" or h.get("estado") != "propuesto"]
     siguiente = max((int(h["id"][1:]) for h in existentes), default=0) + 1
     nuevos = propuesta["hallazgos"]
     for numero, h in enumerate(nuevos, start=siguiente):
@@ -1038,6 +1182,8 @@ def cmd_record_hallazgos(args) -> int:
             item[campo] = h[campo]
         if h.get("reincide"):
             item["reincide"] = h["reincide"]
+        if ronda:
+            item["ronda"] = ronda
         items.append(item)
     datos = {"ticket_id": ticket_id, "fase_id": fase_id, "hallazgos": items}
     md = lib_hallazgos.guardar(raiz, datos)
@@ -1046,6 +1192,9 @@ def cmd_record_hallazgos(args) -> int:
         print("Sin hallazgos nuevos del reflector en esta fase.")
     else:
         print(f"{len(nuevos)} hallazgo(s) propuesto(s) en {md}")
+    # La fase quedó cerrada del todo: qué sigue lo dice el disco, no la conversación.
+    if (harness.read_current(raiz) or {}).get("ticket_id") == ticket_id:
+        print(f"Siguiente paso: {situacion.datos(raiz)['siguiente']}.")
     return 0
 
 
@@ -1448,6 +1597,16 @@ def cmd_hallazgos_pendientes(args) -> int:
     return 0
 
 
+def cmd_estado(args) -> int:
+    """Solo lee: una sesión nueva lo corre para saber dónde quedó el ticket."""
+    datos = situacion.datos(resolver_proyecto(args.project), harness.sesion_actual())
+    if args.json:
+        print(json.dumps(datos, ensure_ascii=False, indent=2))
+    else:
+        sys.stdout.write(situacion.render(datos))
+    return 0
+
+
 def cmd_report(args) -> int:
     raiz = resolver_proyecto(args.project)
     datos = report.agregar(raiz)
@@ -1505,10 +1664,21 @@ def construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--motivo")
     p.set_defaults(func=cmd_pausar_fase)
 
+    p = sub.add_parser("reabrir-fase",
+                       help="El humano devuelve al ciclo una fase escalada")
+    p.add_argument("--project")
+    p.add_argument("--fase", help="la fase a reabrir; por defecto, la activa")
+    p.add_argument("--motivo", help="qué cambia en el intento que sigue")
+    p.add_argument("--intentos", type=int, default=1,
+                   help="cuántos intentos más se le dan (por defecto, 1)")
+    p.set_defaults(func=cmd_reabrir_fase)
+
     p = sub.add_parser("run-checks", help="Corre los checks de la fase activa")
     p.add_argument("--project")
     p.add_argument("--aceptar-sin-verificar", metavar="MOTIVO",
                    help="el humano acepta seguir aunque algún check no pudo correr")
+    p.add_argument("--ensayo", action="store_true",
+                   help="corre los checks sin entregar: no gasta intento ni mueve la fase")
     p.set_defaults(func=cmd_run_checks)
 
     p = sub.add_parser("record-veredicto", help="Registra el veredicto del escéptico")
@@ -1644,6 +1814,12 @@ def construir_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("hallazgos-pendientes", help="Lista los hallazgos sin resolver")
     p.add_argument("--project")
     p.set_defaults(func=cmd_hallazgos_pendientes)
+
+    p = sub.add_parser("estado",
+                       help="Dónde quedó el ticket activo y qué sigue, leído del disco")
+    p.add_argument("--project")
+    p.add_argument("--json", action="store_true", help="Imprime los datos en JSON")
+    p.set_defaults(func=cmd_estado)
 
     p = sub.add_parser("report", help="Reporte de solo lectura de lecciones, hallazgos y fases")
     p.add_argument("--project")

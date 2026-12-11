@@ -322,5 +322,130 @@ class TestRunChecks(unittest.TestCase):
                 self.assertEqual(self.estado()["historial_fallos"], [])
 
 
+SIN_AUDITAR = "var a = 1;\nvar b = 2;\n"
+CON_FETCH = ("var a = 1;\n"
+             "//--[B] ISR 110722 OMAR RODRIGUEZ 28-07-2026\n"
+             "fetch('/x');\n"
+             "//--[E] ISR 110722 OMAR RODRIGUEZ 28-07-2026\n")
+
+
+class ConFaseAbierta(unittest.TestCase):
+    """La misma fase abierta de TestRunChecks, sin heredar sus tests."""
+    setUp = TestRunChecks.setUp
+    tearDown = TestRunChecks.tearDown
+    estado = TestRunChecks.estado
+
+    def cli(self, *args: str) -> subprocess.CompletedProcess:
+        return correr(*args, "--project", str(self.root))
+
+    def escribir(self, texto: str) -> None:
+        (self.root / "frm.js").write_text(texto, encoding="utf-8")
+
+    def intento(self, numero: int) -> Path:
+        return harness.intento_dir(self.root, "ISR-110722", "fase_1", numero)
+
+
+class TestEnsayo(ConFaseAbierta):
+    def test_no_gasta_intento_ni_mueve_la_fase(self):
+        self.escribir(SIN_AUDITAR)
+        r = self.cli("run-checks", "--ensayo")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("audit_comments", r.stdout)
+        self.assertIn("no se gastó", r.stdout)
+        estado = self.estado()
+        self.assertEqual((estado["estado"], estado["intento_actual"],
+                          estado["historial_fallos"]), ("en_ejecucion", 1, []))
+        self.assertFalse((self.intento(1) / "checks.json").exists())
+        ensayo = harness.read_json(self.intento(1) / "ensayo.json")
+        self.assertEqual((ensayo["numero"], ensayo["resultado"]), (1, "fallo"))
+
+    def test_un_ensayo_limpio_sale_con_0_y_no_entrega(self):
+        r = self.cli("run-checks", "--ensayo")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("run-checks", r.stdout)
+        self.assertEqual(self.estado()["estado"], "en_ejecucion")
+        self.assertFalse((self.intento(1) / "checks.json").exists())
+
+    def test_tiene_tope_por_intento(self):
+        self.escribir(SIN_AUDITAR)
+        for _ in range(3):
+            self.assertEqual(self.cli("run-checks", "--ensayo").returncode, 1)
+        r = self.cli("run-checks", "--ensayo")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("3 ensayos", r.stderr)
+        self.assertEqual(harness.read_json(self.intento(1) / "ensayo.json")["numero"], 3)
+        self.assertEqual(self.estado()["intento_actual"], 1)
+
+    def test_el_tope_se_cuenta_de_nuevo_en_el_intento_siguiente(self):
+        self.escribir(SIN_AUDITAR)
+        for _ in range(3):
+            self.cli("run-checks", "--ensayo")
+        self.assertEqual(self.cli("run-checks").returncode, 1)
+        self.assertEqual(self.estado()["intento_actual"], 2)
+        self.escribir(CON_FETCH)
+        r = self.cli("run-checks", "--ensayo")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(harness.read_json(self.intento(2) / "ensayo.json")["numero"], 1)
+
+    def test_avisa_si_ese_check_ya_fallo_en_la_entrega_anterior(self):
+        self.escribir(SIN_AUDITAR)
+        self.cli("run-checks")
+        r = self.cli("run-checks", "--ensayo")
+        self.assertIn("ya falló en el intento anterior", r.stdout)
+        self.assertIn("escala", r.stdout)
+        self.assertEqual(self.estado()["estado"], "en_correccion")
+
+    def test_solo_se_ensaya_mientras_se_ejecuta_o_se_corrige(self):
+        state.set_estado(self.root, "ISR-110722", "fase_1", "en_verificacion")
+        r = self.cli("run-checks", "--ensayo")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("en_verificacion", r.stderr)
+        self.assertFalse((self.intento(1) / "ensayo.json").exists())
+
+    def test_no_se_combina_con_aceptar_sin_verificar(self):
+        r = self.cli("run-checks", "--ensayo", "--aceptar-sin-verificar", "x")
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse((self.intento(1) / "ensayo.json").exists())
+
+
+class TestReglaDeParada(ConFaseAbierta):
+    def test_el_mismo_check_en_dos_entregas_seguidas_escala_con_intentos_de_sobra(self):
+        self.escribir(SIN_AUDITAR)
+        self.assertEqual(self.cli("run-checks").returncode, 1)
+        self.assertEqual(self.estado()["estado"], "en_correccion")
+        self.escribir(SIN_AUDITAR + "var c = 3;\n")
+        r = self.cli("run-checks")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("audit_comments", r.stdout)
+        self.assertIn("regla de parada", r.stdout.lower())
+        estado = self.estado()
+        self.assertEqual((estado["estado"], estado["intento_actual"],
+                          estado["max_reintentos"]), ("escalado", 2, 3))
+        self.assertIn("repite", estado["historial_fallos"][1]["razon"])
+
+    def test_un_check_distinto_gasta_el_intento_pero_no_escala(self):
+        self.escribir(SIN_AUDITAR)
+        self.cli("run-checks")
+        self.escribir(CON_FETCH)
+        r = self.cli("run-checks")
+        self.assertEqual(r.returncode, 1)
+        estado = self.estado()
+        self.assertEqual((estado["estado"], estado["intento_actual"]), ("en_correccion", 3))
+        self.assertNotIn("repite", estado["historial_fallos"][1]["razon"])
+
+    def test_el_primer_intento_tras_reabrir_no_cuenta_como_repeticion(self):
+        self.escribir(SIN_AUDITAR)
+        self.cli("run-checks")
+        self.cli("run-checks")
+        self.assertEqual(self.estado()["estado"], "escalado")
+        state.reabrir_fase(self.root, "ISR-110722", "fase_1", "falta el bloque de auditoría",
+                           "11-12-2026", intentos=3)
+        self.assertEqual(self.cli("run-checks").returncode, 1)
+        estado = self.estado()
+        self.assertEqual((estado["estado"], estado["intento_actual"]), ("en_correccion", 4))
+        self.cli("run-checks")
+        self.assertEqual(self.estado()["estado"], "escalado")
+
+
 if __name__ == "__main__":
     unittest.main()

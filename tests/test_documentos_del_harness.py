@@ -190,6 +190,66 @@ class TestComandoFaseSinVerificar(unittest.TestCase):
         self.assertIn("/fase-sin-verificar", leer_skill("ticket-loop"))
 
 
+class TestComandoFaseReabrir(unittest.TestCase):
+    def setUp(self):
+        self.texto = leer("harness", "commands", "fase-reabrir.md")
+
+    def test_tiene_descripcion_y_pasa_el_motivo_del_humano(self):
+        self.assertIn("description", frontmatter(self.texto))
+        self.assertIn("reabrir-fase", self.texto)
+        self.assertIn("--motivo", self.texto)
+
+    def test_sin_motivo_no_corre(self):
+        self.assertIn("Si no dio motivo", self.texto)
+
+    def test_la_skill_dice_que_la_salida_es_del_humano(self):
+        escalar = leer("harness", "skills", "ticket-loop", "references", "escalar-fase.md")
+        self.assertIn("/fase-reabrir", escalar)
+        self.assertIn("**No reabras la fase por tu cuenta**", escalar)
+
+    def test_el_intento_tras_reabrir_arranca_del_motivo_del_humano(self):
+        self.assertIn("reaperturas", leer_skill("ticket-loop"))
+
+
+class TestEnsayoYReglaDeParada(unittest.TestCase):
+    def setUp(self):
+        self.skill = leer("harness", "skills", "ticket-loop", "SKILL.md")
+
+    def test_el_ejecutor_ensaya_antes_de_entregar(self):
+        self.assertIn("run-checks --ensayo", self.skill)
+        self.assertIn("no gasta intento", self.skill)
+
+    def test_la_regla_de_parada_de_los_checks_la_aplica_el_cli(self):
+        self.assertIn("dos entregas seguidas", self.skill)
+
+
+class TestElEstadoEstaEnDisco(unittest.TestCase):
+    """Una sesión nueva retoma leyendo `.harness/`, no la conversación anterior."""
+
+    def setUp(self):
+        self.skill = leer("harness", "skills", "ticket-loop", "SKILL.md")
+
+    def test_la_skill_manda_a_leer_el_estado_antes_que_a_recordar(self):
+        self.assertIn("CLI estado", self.skill)
+        self.assertIn("no de tu memoria de la conversación", self.skill)
+
+    def test_al_cerrar_la_fase_se_recomienda_una_sesion_nueva(self):
+        cierre = leer("harness", "skills", "ticket-loop", "references", "cerrar-fase.md")
+        self.assertIn("sesión nueva", cierre)
+        self.assertIn("lo dice el CLI", cierre)
+
+    def test_el_comando_estado_solo_muestra(self):
+        texto = leer("harness", "commands", "estado.md")
+        self.assertIn("description", frontmatter(texto))
+        self.assertIn("cli.py\" estado", texto)
+        self.assertIn("No retomes", texto)
+
+    def test_el_hook_de_arranque_tiene_su_contrato_documentado(self):
+        payloads = leer("docs", "hook-payloads.md")
+        self.assertIn("### `SessionStart`", payloads)
+        self.assertIn("session_start.py", payloads)
+
+
 class TestAgenteAuditor(unittest.TestCase):
     def setUp(self):
         self.texto = leer("harness", "agents", "auditor.md")

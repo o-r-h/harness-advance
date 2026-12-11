@@ -29,4 +29,8 @@ propuesta igual, indicando la fase cerrada:
    `/hallazgo-no <ref> "<motivo>"` y `/hallazgo "<lección>"` para proponer una
    propia. Los hallazgos pendientes no bloquean la fase ni el ticket. Tras aprobar,
    sugiere versionar `.claude/biblioteca/` con el proyecto.
-4. **El turno termina ahí.** No resuelvas hallazgos por tu cuenta.
+4. **El turno termina ahí.** No resuelvas hallazgos por tu cuenta ni abras la fase
+   siguiente. Qué sigue lo dice el CLI en la línea `Siguiente paso:` de
+   `record-hallazgos`: pásasela al humano tal cual. Si hay otra fase, recomienda
+   abrirla en una sesión nueva: lo que esa fase necesita está en disco, y la
+   conversación de esta ya no hace falta.

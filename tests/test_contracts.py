@@ -210,6 +210,28 @@ class TestFaseState(unittest.TestCase):
                 errores = contracts.validate_fase_state(self._base(pausas=pausas))
                 self.assertTrue(any("pausas" in e for e in errores), errores)
 
+    def test_fase_state_acepta_reaperturas(self):
+        estado = self._base(estado="en_correccion", intento_actual=4, max_reintentos=4,
+                            reaperturas=[{"fecha": "11-12-2026", "motivo": "criterio mal leído",
+                                          "intentos": 1, "intento": 4}])
+        self.assertEqual(contracts.validate_fase_state(estado), [])
+
+    def test_fase_state_rechaza_reaperturas_mal_formadas(self):
+        bien = {"fecha": "11-12-2026", "motivo": "x", "intentos": 1, "intento": 4}
+        casos = {
+            "no es lista": "algo",
+            "elemento no es objeto": ["algo"],
+            "falta motivo": [{k: v for k, v in bien.items() if k != "motivo"}],
+            "motivo vacío": [dict(bien, motivo="  ")],
+            "fecha mal formada": [dict(bien, fecha="2026-12-11")],
+            "intentos en cero": [dict(bien, intentos=0)],
+            "intento no es entero": [dict(bien, intento="4")],
+        }
+        for nombre, reaperturas in casos.items():
+            with self.subTest(caso=nombre):
+                errores = contracts.validate_fase_state(self._base(reaperturas=reaperturas))
+                self.assertTrue(any("reaperturas" in e for e in errores), errores)
+
 
 class TestVeredicto(unittest.TestCase):
     def test_veredicto_valido(self):

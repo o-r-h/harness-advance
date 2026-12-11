@@ -37,7 +37,7 @@ SOLO_CLI = frozenset({
     "current.json", ARCHIVO_MARCA, "ticket_context.json", "ticket_state.json",
     "plan_aprobado.json", "auditoria_plan.json", "fase_state.json", "base.json",
     "hallazgos.json", "curacion.json", "cierre.md", "checks.json", "piezas.json",
-    "cambio.diff", "veredicto.json",
+    "cambio.diff", "veredicto.json", "ensayo.json",
 })
 CARPETAS_SOLO_CLI = frozenset({"base_sucios"})
 EDITAN = frozenset({"edit", "write", "multiedit"})
@@ -178,6 +178,8 @@ def comando_que_decide(subcomando: str, resto: str) -> str | None:
         return f"{familia}-{decision[1]}" if decision else f"{familia}-ok"
     if subcomando in ("hallazgo", "hallazgo-hecho"):
         return subcomando
+    if subcomando == "reabrir-fase":
+        return "fase-reabrir"
     return None
 
 
@@ -216,5 +218,9 @@ def motivo_decision(comando: str, cwd: str | None, sesion: str | None) -> str:
                 and not str(marca.get("argumentos", "")).startswith("sin-auditar")):
             return ("aprobar el plan sin auditar lo decide el humano con sus palabras: "
                     "/plan-ok sin-auditar <motivo>. Él escribió /plan-ok a secas")
+        if (subcomando == "reabrir-fase" and "--intentos" in resto
+                and "--intentos" not in str(marca.get("argumentos", ""))):
+            return ("cuántos intentos más recibe la fase lo decide el humano: sin que él "
+                    "escriba --intentos N en /fase-reabrir, la fase se reabre con uno")
     return ""
 

@@ -116,6 +116,23 @@ class TestGuardiaDelEstado(ConProyecto):
         self.assertEqual(self.nivel_de(resultado.stdout, "hook UserPromptSubmit"), "falla")
 
 
+class TestEstadoAlArrancar(ConProyecto):
+    def test_sin_el_hook_de_arranque_avisa_y_dice_como_pedir_el_estado(self):
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 0, resultado.stdout)
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook SessionStart"), "aviso")
+        self.assertIn("estado", resultado.stdout)
+
+    def test_con_el_hook_de_arranque_registrado_esta_bien(self):
+        hooks = RAIZ / "harness" / "hooks"
+        datos = json.loads(self.settings.read_text(encoding="utf-8"))
+        datos["hooks"]["SessionStart"] = [{"matcher": "", "hooks": [
+            {"type": "command", "command": f'python "{hooks / "session_start.py"}"'}]}]
+        self.settings.write_text(json.dumps(datos), encoding="utf-8")
+        resultado = self.doctor()
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook SessionStart"), "ok")
+
+
 class TestProblemas(ConProyecto):
     def test_un_hook_sin_registrar_es_falla_con_remedio(self):
         self.settings.write_text(json.dumps({"hooks": {}}), encoding="utf-8")
