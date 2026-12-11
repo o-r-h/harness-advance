@@ -799,6 +799,11 @@ python -m unittest discover -s tests -q
 
 - Solo stdlib y `unittest`.
 - Cada cambio entra con su test, escrito primero.
+- La misma orden corre sola en GitHub Actions (`.github/workflows/tests.yml`) en cada
+  pull request y en `main`, sobre Windows, Linux y macOS con Python 3.12. Un test que
+  arma una ruta con `/`, fija `python3` o busca una ruta de Windows dentro de un JSON
+  (donde las barras van duplicadas) pasa en un sistema y falla en otro: ahí es donde
+  se ve.
 - El harness no se valida a sí mismo: los hooks detectan el repo fuente y salen en silencio.
 
 Tests que protegen el diseño:

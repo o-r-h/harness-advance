@@ -262,6 +262,14 @@ class TestEnZCode(ConProyecto):
     def _guardar(self, datos: dict) -> None:
         self.config.write_text(json.dumps(datos), encoding="utf-8")
 
+    def _reemplazar(self, ruta: str, nueva: str) -> None:
+        """Cambia una ruta en la configuración. Dentro del JSON va escapada: en Windows
+        las barras invertidas están duplicadas, y buscar la ruta tal cual no la halla."""
+        texto = self.config.read_text(encoding="utf-8")
+        escapada = json.dumps(ruta)[1:-1]
+        self.assertIn(escapada, texto)
+        self.config.write_text(texto.replace(escapada, nueva), encoding="utf-8")
+
     def test_hooks_activados_y_registrados_estan_bien(self):
         resultado = self.doctor()
         self.assertEqual(resultado.returncode, 0, resultado.stdout + resultado.stderr)
@@ -292,16 +300,14 @@ class TestEnZCode(ConProyecto):
 
     def test_un_script_que_no_existe_es_falla(self):
         # La carpeta de arriba es la que cambia: el hook sigue siendo nuestro.
-        texto = self.config.read_text(encoding="utf-8")
-        self.config.write_text(texto.replace(str(RAIZ), "/no/existe"), encoding="utf-8")
+        self._reemplazar(str(RAIZ), "/no/existe")
         resultado = self.doctor()
         self.assertEqual(resultado.returncode, 1)
         self.assertEqual(self.nivel_de(resultado.stdout, "hook PostToolUse"), "falla")
         self.assertIn("que no existe", resultado.stdout)
 
     def test_un_interprete_que_no_existe_es_falla(self):
-        texto = self.config.read_text(encoding="utf-8").replace(sys.executable, "/no/existe")
-        self.config.write_text(texto, encoding="utf-8")
+        self._reemplazar(sys.executable, "/no/existe")
         resultado = self.doctor()
         self.assertEqual(resultado.returncode, 1)
         self.assertIn("intérprete", resultado.stdout)
@@ -418,9 +424,10 @@ class TestContraLaFuenteEnZCode(unittest.TestCase):
             (base / "skills" / "ticket-loop").mkdir(parents=True)
         (self.fuente / "harness" / "skills" / "ticket-loop" / "SKILL.md").write_text(
             f"corre {anfitrion.LITERAL_CLI} doctor\n", encoding="utf-8")
+        # Con el nombre de intérprete de este sistema, que es con el que se despliega.
+        instalado = anfitrion.invocacion_del_cli("zcode", anfitrion.interprete_para_textos())
         (self.instalado / "skills" / "ticket-loop" / "SKILL.md").write_text(
-            f"corre {anfitrion.invocacion_del_cli('zcode', 'python3')} doctor\n",
-            encoding="utf-8")
+            f"corre {instalado} doctor\n", encoding="utf-8")
         (nivel, _, _), = self.comparar()
         self.assertEqual(nivel, doctor.OK)
 

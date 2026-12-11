@@ -122,12 +122,14 @@ class TestDeployPyEnZCode(ConCasa):
                        python=python)
         hooks = self._config("zcode")["hooks"]
         self.assertTrue(hooks["enabled"])
-        ruta = str(self.zcode / "hooks")
+        # Con el separador del sistema: el despliegue escribe la ruta como la da Path.
+        check, gate = (str(self.zcode / "hooks" / archivo)
+                       for archivo in ("check_rules.py", "gate_phase.py"))
         self.assertEqual(hooks["events"], {
             "PostToolUse": [{"matcher": "Edit|Write|MultiEdit", "hooks": [
-                {"type": "process", "command": python, "args": [f"{ruta}/check_rules.py"]}]}],
+                {"type": "process", "command": python, "args": [check]}]}],
             "Stop": [{"matcher": "", "hooks": [
-                {"type": "process", "command": python, "args": [f"{ruta}/gate_phase.py"]}]}]})
+                {"type": "process", "command": python, "args": [gate]}]}]})
 
     def test_el_perfil_va_a_claude_y_su_agente_a_la_carpeta_de_zcode(self):
         lineas = self.desplegar(anfitrion="zcode", modelo_ejecutor=EJECUTOR,
