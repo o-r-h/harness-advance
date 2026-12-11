@@ -102,6 +102,12 @@ class TestSkillOrquestadora(unittest.TestCase):
         self.assertIn("/fase-ok", self.texto)
         self.assertIn("/fase-fallo", self.texto)
 
+    def test_un_check_que_no_corrio_lo_acepta_solo_el_humano(self):
+        # Sin esto el agente lee el exit 3 como un fallo más, o se lo salta él mismo.
+        self.assertIn("Exit 3", self.texto)
+        self.assertIn("--aceptar-sin-verificar", self.texto)
+        self.assertIn("por tu cuenta", self.texto)
+
 
 class TestComandosDeHallazgos(unittest.TestCase):
     COMANDOS = {
@@ -243,6 +249,11 @@ class TestEsceptico(unittest.TestCase):
     def test_dice_que_resultado_va_sin_prueba_manual(self):
         # Sin esto el escéptico inventa el valor y record-veredicto lo rechaza.
         self.assertIn('"resultado": "na"', self.texto)
+
+    def test_un_check_que_no_corrio_no_cuenta_como_verificado(self):
+        # El humano pudo aceptar seguir sin él: el escéptico no lo da por comprobado.
+        self.assertIn("error_check", self.texto)
+        self.assertIn("sin_verificar_aceptado", self.texto)
 
 
 class TestProbador(unittest.TestCase):

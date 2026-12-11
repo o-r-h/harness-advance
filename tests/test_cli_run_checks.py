@@ -98,7 +98,8 @@ class TestRunChecks(unittest.TestCase):
                            "--contrato", "checks", "--archivo", str(ruta))
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
 
-    def test_un_check_estructural_que_crashea_produce_error_check_sin_bloquear(self):
+    def con_check_roto(self, checks=("roto",)) -> None:
+        """Un check estructural que revienta al correr, y una fase que lo pide."""
         destino = self.root / ".claude" / "checks"
         destino.mkdir()
         (destino / "roto.py").write_text(
@@ -107,13 +108,72 @@ class TestRunChecks(unittest.TestCase):
         reglas = dict(REGLAS, checks_estructurales=["roto"])
         harness.write_json(self.root / ".claude" / "rules.json", reglas)
         plan = json.loads(json.dumps(PLAN))
-        plan["fases"][0]["checks_deterministas"] = ["roto"]
+        plan["fases"][0]["checks_deterministas"] = list(checks)
         harness.write_json(harness.ticket_dir(self.root, "ISR-110722") / "plan.json", plan)
         (self.root / "frm.js").write_text("var a = 1;\nvar b = 2;\n", encoding="utf-8")
+
+    def test_un_check_que_no_corrio_deja_el_agregado_en_no_verificado_y_exit_3(self):
+        # Un bug del harness no es un bug del código, pero tampoco es "ok": lo que
+        # ese check debía comprobar quedó sin comprobar.
+        self.con_check_roto()
         resultado = correr("run-checks", "--project", str(self.root))
+        self.assertEqual(resultado.returncode, 3, resultado.stderr)
         datos = self.leer_checks()
         self.assertTrue(any(c["resultado"] == "error_check" for c in datos["checks"]))
+        self.assertEqual(datos["resultado"], "no_verificado")
+        self.assertNotIn("sin_verificar_aceptado", datos)
+        self.assertIn("roto", resultado.stderr)
+
+    def test_un_check_que_no_corrio_no_avanza_la_fase_ni_gasta_intento(self):
+        self.con_check_roto()
+        correr("run-checks", "--project", str(self.root))
+        estado = self.estado()
+        self.assertEqual((estado["estado"], estado["intento_actual"],
+                          estado["historial_fallos"]), ("en_ejecucion", 1, []))
+
+    def test_el_humano_acepta_seguir_sin_verificar_y_queda_su_motivo(self):
+        self.con_check_roto()
+        resultado = correr("run-checks", "--project", str(self.root),
+                           "--aceptar-sin-verificar", "esta máquina no tiene el compilador")
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        datos = self.leer_checks()
+        self.assertEqual(datos["resultado"], "no_verificado")
+        self.assertEqual(datos["sin_verificar_aceptado"],
+                         {"motivo": "esta máquina no tiene el compilador", "checks": ["roto"]})
+        estado = self.estado()
+        self.assertEqual((estado["estado"], estado["historial_fallos"]), ("en_verificacion", []))
+
+    def test_aceptar_sin_verificar_con_el_motivo_en_blanco_no_acepta(self):
+        self.con_check_roto()
+        resultado = correr("run-checks", "--project", str(self.root),
+                           "--aceptar-sin-verificar", "   ")
+        self.assertEqual(resultado.returncode, 3, resultado.stderr)
+        self.assertEqual(self.estado()["estado"], "en_ejecucion")
+
+    def test_aceptar_sin_verificar_no_tapa_un_fallo_bloqueante(self):
+        self.con_check_roto(checks=("audit_comments", "roto"))
+        resultado = correr("run-checks", "--project", str(self.root),
+                           "--aceptar-sin-verificar", "no importa")
+        self.assertEqual(resultado.returncode, 1)
+        self.assertEqual(self.leer_checks()["resultado"], "fallo")
+        estado = self.estado()
+        self.assertEqual((estado["estado"], estado["intento_actual"]), ("en_correccion", 2))
+
+    def test_aceptar_sin_verificar_sin_nada_que_aceptar_no_deja_marca(self):
+        resultado = correr("run-checks", "--project", str(self.root),
+                           "--aceptar-sin-verificar", "por si acaso")
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        datos = self.leer_checks()
         self.assertEqual(datos["resultado"], "ok")
+        self.assertNotIn("sin_verificar_aceptado", datos)
+
+    def test_el_checks_json_no_verificado_cumple_su_contrato(self):
+        self.con_check_roto()
+        correr("run-checks", "--project", str(self.root),
+               "--aceptar-sin-verificar", "esta máquina no tiene el compilador")
+        ruta = harness.intento_dir(self.root, "ISR-110722", "fase_1", 1) / "checks.json"
+        resultado = correr("validate", "--project", str(self.root),
+                           "--contrato", "checks", "--archivo", str(ruta))
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
 
     def test_un_check_estructural_declarado_sin_archivo_es_error_check_y_no_silencio(self):

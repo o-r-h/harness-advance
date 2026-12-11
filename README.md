@@ -625,6 +625,7 @@ Deuda
 | `rechazar un hallazgo exige --motivo …` | `/hallazgo-no` sin motivo |
 | `editar un hallazgo exige --texto …` | `/hallazgo-editar` sin la lección corregida |
 | `no hay fase activa: corre 'open-fase'` | `/hallazgo` fuera de una fase |
+| `N check(s) no pudieron correr: …` (exit 3) | Un check reventó o le faltó algo para correr (el compilador, su `.py`, la base de la fase). No es un fallo del código: no gasta intento y la fase no avanza. Arregla lo que le faltó y repite `run-checks`; si no se puede, tú decides seguir sin esa verificación con `run-checks --aceptar-sin-verificar "<motivo>"` (queda registrado y el escéptico lo ve) |
 | `el código cambió después de 'run-checks': <archivos>` | Alguien tocó el código entre los checks y el veredicto del escéptico. Se vuelven a correr los checks y el escéptico; no gasta intento |
 | `el código cambió después de la verificación: <archivos>` | `/fase-ok` con el código distinto del que se verificó. Si el cambio no importa, repite `/fase-ok --aceptar-cambio "<motivo>"` (queda registrado); si importa, es `/fase-fallo` |
 | `el veredicto se registra en 'en_verificacion'…` | Se quiso registrar el veredicto sin un `run-checks` limpio en este intento |

@@ -349,10 +349,12 @@ class TestBaseDeLaFase(TestEvidenciaAtadaAlCambio):
         self.preparar()
         ruta = harness.fase_dir(self.root, "ISR-110722", "fase_1") / "base.json"
         harness.write_json(ruta, {"commit": "0" * 40, "sucios": {}})
-        self.assertEqual(self.checks().returncode, 0)
+        # Lo commiteado desde la base quedó sin revisar: eso no es un "ok".
+        self.assertEqual(self.checks().returncode, 3)
         checks = harness.read_json(self.intento() / "checks.json")
         aviso = [c for c in checks["checks"] if c["id"] == "base_de_fase"]
         self.assertEqual([c["resultado"] for c in aviso], ["error_check"])
+        self.assertEqual(checks["resultado"], "no_verificado")
         self.assertEqual(list(checks["huella_cambio"]), ["codigo.txt"])
 
     def test_una_fase_sin_base_se_mide_contra_HEAD_como_antes(self):

@@ -258,11 +258,46 @@ class TestChecksResult(unittest.TestCase):
                              "detalle": "arrow function"}]}
         self.assertEqual(contracts.validate_checks_result(bueno), [])
 
-    def test_error_check_no_vuelve_fallido_el_agregado(self):
-        bueno = {"fase_id": "fase_1", "intento": 1, "resultado": "ok",
-                 "checks": [{"id": "sp_params", "resultado": "error_check",
-                             "severidad": "error", "detalle": "Traceback..."}]}
+    ERROR_CHECK = {"id": "sp_params", "resultado": "error_check",
+                   "severidad": "error", "detalle": "Traceback..."}
+
+    def test_un_error_check_no_vuelve_fallido_el_agregado_pero_tampoco_ok(self):
+        base = {"fase_id": "fase_1", "intento": 1, "checks": [self.ERROR_CHECK]}
+        self.assertEqual(
+            contracts.validate_checks_result(dict(base, resultado="no_verificado")), [])
+        for resultado in ("ok", "fallo"):
+            with self.subTest(resultado=resultado):
+                errores = contracts.validate_checks_result(dict(base, resultado=resultado))
+                self.assertTrue(any("no_verificado" in e for e in errores))
+
+    def test_no_verificado_sin_ningun_error_check_es_invalido(self):
+        malo = {"fase_id": "fase_1", "intento": 1, "resultado": "no_verificado",
+                "checks": [{"id": "sin_hallazgos", "resultado": "ok"}]}
+        self.assertTrue(contracts.validate_checks_result(malo))
+
+    def test_un_fallo_bloqueante_manda_sobre_un_error_check(self):
+        datos = {"fase_id": "fase_1", "intento": 1, "resultado": "fallo",
+                 "checks": [self.ERROR_CHECK,
+                            {"id": "no_fetch", "resultado": "fallo", "severidad": "error",
+                             "detalle": "fetch"}]}
+        self.assertEqual(contracts.validate_checks_result(datos), [])
+
+    def test_sin_verificar_aceptado_lleva_motivo_y_checks(self):
+        base = {"fase_id": "fase_1", "intento": 1, "resultado": "no_verificado",
+                "checks": [self.ERROR_CHECK]}
+        bueno = dict(base, sin_verificar_aceptado={"motivo": "sin compilador",
+                                                   "checks": ["sp_params"]})
         self.assertEqual(contracts.validate_checks_result(bueno), [])
+        for malo in ({"motivo": " ", "checks": ["sp_params"]}, {"motivo": "x"}, "sí"):
+            with self.subTest(aceptado=malo):
+                self.assertTrue(contracts.validate_checks_result(
+                    dict(base, sin_verificar_aceptado=malo)))
+
+    def test_sin_verificar_aceptado_solo_vale_en_no_verificado(self):
+        malo = {"fase_id": "fase_1", "intento": 1, "resultado": "ok",
+                "checks": [{"id": "sin_hallazgos", "resultado": "ok"}],
+                "sin_verificar_aceptado": {"motivo": "x", "checks": ["sp_params"]}}
+        self.assertTrue(contracts.validate_checks_result(malo))
 
 
 class TestGuardasPayloadNoDict(unittest.TestCase):

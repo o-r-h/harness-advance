@@ -87,6 +87,14 @@ entero antes de actuar** cuando llegues a esa situación; no las apliques de mem
      `references/escalar-fase.md`. Si no, mira la **regla de parada** de abajo y
      vuelve al paso 2 con el historial actualizado. **No invoques al escéptico**: es
      más caro y estos fallos son hechos, no opiniones.
+   - Exit 3 → algún check **no pudo correr** (`error_check`; `checks.json` dice
+     `no_verificado`). No es un fallo del código: no se gastó intento y la fase no
+     avanzó. Tampoco es un "ok". Si lo que falta está a tu alcance sin tocar el check
+     (levantar algo del entorno), hazlo y repite `run-checks`. Si no, muéstrale al
+     humano qué check no corrió y por qué, y detente. **No agregues
+     `--aceptar-sin-verificar` por tu cuenta**: solo si el humano lo pide con su
+     motivo corres `CLI run-checks --aceptar-sin-verificar "<motivo>"`, y le dices al
+     escéptico qué quedó sin comprobar.
    - Exit 0 → la fase pasa a `en_verificacion`. Lee los `warning` de `checks.json` y
      pásaselos al escéptico. Un `verificacion_tocada` dice que la fase tocó algo que
      la verifica sin que el plan lo pida: el escéptico tiene que mirarlo.

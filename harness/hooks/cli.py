@@ -411,14 +411,22 @@ def cmd_run_checks(args) -> int:
 
     bloqueantes = [h for h in hallazgos
                    if h.get("resultado") == "fallo" and h.get("severidad") == "error"]
+    sin_correr = [h for h in hallazgos if h.get("resultado") == "error_check"]
     resultado = {
         "fase_id": fase["id"],
         "intento": estado["intento_actual"],
-        "resultado": "fallo" if bloqueantes else "ok",
+        "resultado": contracts.resultado_de_checks(hallazgos),
         "base_commit": commit_base,
         "huella_cambio": _huella(raiz, base),
         "checks": hallazgos if hallazgos else [{"id": "sin_hallazgos", "resultado": "ok"}],
     }
+    # Seguir sin un check que no corrió lo decide el humano, con su motivo. No tapa un
+    # fallo: con errores bloqueantes la fase falla igual.
+    motivo = (args.aceptar_sin_verificar or "").strip()
+    aceptado = resultado["resultado"] == "no_verificado" and bool(motivo)
+    if aceptado:
+        resultado["sin_verificar_aceptado"] = {
+            "motivo": motivo, "checks": sorted({h["id"] for h in sin_correr})}
     errores_contrato = contracts.validate_checks_result(resultado)
     if errores_contrato:
         return _error("checks.json generado es inválido (bug del harness): "
@@ -436,6 +444,28 @@ def cmd_run_checks(args) -> int:
             gitdiff.diff_de_fase(raiz, list(resultado["huella_cambio"]), base),
             encoding="utf-8")
         print(f"Diff de la fase: {destino / ARCHIVO_DIFF}")
+
+    # Un check que no pudo correr no es un fallo del código (no gasta intento) ni una
+    # verificación (la fase no avanza): se arregla lo que le impidió correr, o el
+    # humano acepta seguir sin él.
+    if resultado["resultado"] == "no_verificado" and not aceptado:
+        # De un traceback basta la última línea, que es la excepción.
+        detalle = "; ".join(
+            f"{h['id']}: {(str(h.get('detalle') or '').strip().splitlines() or ['?'])[-1]}"
+            for h in sin_correr)
+        sys.stderr.write(
+            f"HARNESS · {len(sin_correr)} check(s) no pudieron correr: {detalle}.\n"
+            f"Lo que debían comprobar quedó sin comprobar. La fase sigue en "
+            f"'{estado['estado']}' y no se gastó ningún intento.\n"
+            f"Arregla lo que les impidió correr (el entorno, el perfil, la base de la "
+            f"fase) y vuelve a correr 'run-checks'. No toques el check para que pase.\n"
+            f"Si no se puede arreglar, el humano decide si se sigue sin esa "
+            f"verificación: run-checks --aceptar-sin-verificar \"<motivo>\" (queda "
+            f"registrado en checks.json y el escéptico lo ve).\n")
+        return 3
+    if aceptado:
+        print(f"Aviso: la fase sigue sin {len(sin_correr)} check(s) que no corrieron, "
+              f"aceptado por el humano: {motivo}")
 
     # Un fallo de checks es un intento perdido, igual que un rechazo del escéptico:
     # el contador lo lleva el CLI, no la memoria del modelo.
@@ -1273,6 +1303,8 @@ def construir_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("run-checks", help="Corre los checks de la fase activa")
     p.add_argument("--project")
+    p.add_argument("--aceptar-sin-verificar", metavar="MOTIVO",
+                   help="el humano acepta seguir aunque algún check no pudo correr")
     p.set_defaults(func=cmd_run_checks)
 
     p = sub.add_parser("record-veredicto", help="Registra el veredicto del escéptico")

@@ -266,14 +266,38 @@ def validate_checks_result(data: dict) -> list[str]:
                 errores.append(f"{prefijo}severidad: esperado uno de {sorted(SEVERIDADES)}")
             _texto(check, "detalle", errores, prefijo)
 
-    bloqueantes = [c for c in checks if isinstance(c, dict)
-                   and c.get("resultado") == "fallo" and c.get("severidad") == "error"]
-    esperado = "fallo" if bloqueantes else "ok"
+    esperado = resultado_de_checks(checks)
     if data.get("resultado") != esperado:
         errores.append(f"resultado: se esperaba '{esperado}' — un check con severidad "
-                       f"'error' y resultado 'fallo' obliga a 'fallo'; los 'warning' y "
-                       f"'error_check' no bloquean")
+                       f"'error' y resultado 'fallo' obliga a 'fallo'; si no hay ninguno, "
+                       f"un 'error_check' obliga a 'no_verificado'; los 'warning' no "
+                       f"bloquean")
+
+    if "sin_verificar_aceptado" in data:  # el humano aceptó seguir sin esos checks
+        aceptado = data["sin_verificar_aceptado"]
+        if esperado != "no_verificado":
+            errores.append("sin_verificar_aceptado: solo vale con resultado 'no_verificado'")
+        if not isinstance(aceptado, dict):
+            errores.append("sin_verificar_aceptado: debe ser objeto {motivo, checks}")
+        else:
+            _texto(aceptado, "motivo", errores, "sin_verificar_aceptado.")
+            _lista(aceptado, "checks", errores, "sin_verificar_aceptado.",
+                   permite_vacia=False)
     return errores
+
+
+def resultado_de_checks(checks: list) -> str:
+    """El agregado de una corrida: 'fallo' si algún check con severidad 'error' falló;
+    si no, 'no_verificado' si alguno no pudo correr ('error_check'); si no, 'ok'.
+
+    Un check que no corrió no es un fallo del código, pero tampoco una verificación:
+    darlo por 'ok' haría creer que se comprobó lo que nadie comprobó."""
+    validos = [c for c in checks if isinstance(c, dict)]
+    if any(c.get("resultado") == "fallo" and c.get("severidad") == "error" for c in validos):
+        return "fallo"
+    if any(c.get("resultado") == "error_check" for c in validos):
+        return "no_verificado"
+    return "ok"
 
 
 def validate_veredicto(data: dict) -> list[str]:

@@ -148,7 +148,7 @@ aceptan `--project <ruta>`; si no se indica, se usa el proyecto del directorio a
 | `open-fase --fase fase_N` | Abre una fase, o reanuda una `pausada` sin gastar intento. Rechaza la apertura si una fase de `depende_de` no está aprobada, o si otra fase está corriendo (hay que pausarla o cerrarla). Valida el plan, incluidas las `citas` contra `ticket.md`, e imprime la ruta del requerimiento. La primera vez escribe `base.json` (el commit de apertura y lo que ya estaba sin commitear) e imprime la base del cambio |
 | `pausar-fase [--motivo]` | Pausa la fase activa (solo desde `en_ejecucion`, `en_correccion` o `en_verificacion`) y guarda el motivo en `pausas`. No toca el intento ni el historial de fallos. En `pausada`, `record-veredicto` y `generar-prueba` se rechazan |
 | `validate --contrato <nombre> --archivo <ruta>` | Valida un JSON contra su contrato (`plan`, `checks`, `veredicto`, `fase_state`, `ticket_context`, `hallazgos`, `prueba_asistida`). Con `plan`, si junto al archivo hay un `ticket.md`, cada cita de `fases[].citas` tiene que aparecer textual en él |
-| `run-checks` | Corre los checks de la fase y escribe `checks.json`. Con errores bloqueantes registra el fallo (origen `check`), suma el intento o escala, y sale con 1; si no, deja la fase en `en_verificacion`. Guarda en `checks.json` la `huella_cambio` (los archivos del cambio de la fase, medido contra `base.json`, y el sha256 de cada uno) y el `base_commit`, y agrega un `warning` `verificacion_tocada` por cada pieza de verificación que la fase tocó sin que el plan la nombre |
+| `run-checks [--aceptar-sin-verificar <motivo>]` | Corre los checks de la fase y escribe `checks.json`. Con errores bloqueantes registra el fallo (origen `check`), suma el intento o escala, y sale con 1. Si ninguno falló pero alguno no pudo correr (`error_check`), el resultado es `no_verificado` y sale con 3, sin gastar intento ni avanzar, salvo que el humano pase `--aceptar-sin-verificar` con su motivo, que queda en `sin_verificar_aceptado`. Si no, deja la fase en `en_verificacion`. Guarda en `checks.json` la `huella_cambio` (los archivos del cambio de la fase, medido contra `base.json`, y el sha256 de cada uno) y el `base_commit`, y agrega un `warning` `verificacion_tocada` por cada pieza de verificación que la fase tocó sin que el plan la nombre |
 | `record-veredicto --archivo [--modelo-esceptico]` | Registra el veredicto del escéptico; si rechaza, incrementa el intento. Solo en `en_verificacion` y con el `checks.json` del intento; si el código cambió desde `run-checks` lo rechaza nombrando los archivos, sin gastar intento. `--modelo-esceptico` guarda en `juicio_esceptico.modelo` qué modelo juzgó |
 | `modelo-esceptico --ejecutor <modelo\|desconocido>` | Imprime con qué modelo debe juzgar el escéptico, para que quien juzga no comparta los puntos ciegos de quien hizo el trabajo. Manda `esceptico.modelo` de `rules.json` (un alias de Claude o `proveedor/modelo`). Sin él: en Claude Code, `sonnet`, salvo que el ejecutor ya sea Sonnet (entonces `opus`); en ZCode, el `model:` del `skeptic` instalado, porque la invocación no admite modelo. En ZCode avisa si el escéptico hereda el de la sesión o juzga con la misma familia que el ejecutor, y es un error con remedio si el perfil fija un modelo que el instalado no usa |
 | `generar-prueba --pasos-json` | Valida los pasos (`paso`, `esperado`, `quien` = `agente`\|`humano`; un `agente` lleva `esperado`; un `humano` explícito lleva `motivo`; sin `quien` es `humano`), escribe `prueba_manual.md` y `prueba_pasos.json`, y cuenta los pasos del probador. Avisa, sin rechazar, si hay pasos `agente` y falta el setup, el setup es inválido, o `prueba_asistida.json` dice `"navegador": null` (el probador corre entonces solo los de consulta o API) |
@@ -264,7 +264,8 @@ escéptico: `ticket-loop` le pasa la ruta y no arma ni recorta un diff propio, a
 que se juzga es exactamente el cambio que midió la huella.
 
 Si el commit de la base ya no existe (un rebase, un clon nuevo), `run-checks` deja un
-`error_check` `base_de_fase` y mide contra HEAD. Una fase abierta antes de que
+`error_check` `base_de_fase` y mide contra HEAD: sale `no_verificado`, porque lo
+commiteado desde entonces quedó sin revisar. Una fase abierta antes de que
 existiera `base.json` también se mide contra HEAD. El hook `PostToolUse` sigue
 comparando contra HEAD: es autocorrección mientras se edita, no la verificación.
 
@@ -458,9 +459,19 @@ decide si importa. Un check nuevo conviene que entre como `warning` y se promuev
 **Check estructural**: un `.py` en `checks/` que expone
 `run(project_root, archivos_modificados, ctx) -> list[dict]`. Cada resultado es
 `{"id", "resultado": "ok"|"fallo", "severidad": "error"|"warning", "detalle"}`. Si el
-check revienta, se registra como `error_check` y no bloquea la fase: un bug del
-harness no debe parecer un bug del código. Un check que `rules.json` declara pero cuyo
+check revienta, se registra como `error_check`: un bug del harness no debe parecer un
+bug del código, así que no gasta intento. Un check que `rules.json` declara pero cuyo
 `.py` no existe también es `error_check`: pasar en silencio haría creer que se verificó.
+
+**Un check que no corrió no es un "ok".** Si no hay fallos bloqueantes pero sí algún
+`error_check`, `checks.json` sale con `resultado: "no_verificado"` y `run-checks`
+termina con **exit 3**: la fase se queda donde estaba y no se gasta intento. Se
+arregla lo que le impidió correr (el compilador que falta, el `.py` sin desplegar, la
+base de la fase) y se repite. Si no se puede, lo decide el humano:
+`run-checks --aceptar-sin-verificar "<motivo>"` deja la fase en `en_verificacion` y
+guarda `sin_verificar_aceptado: {"motivo", "checks"}` en `checks.json`, que el
+escéptico lee: lo que ese check debía comprobar sigue sin comprobar. La opción no
+tapa un fallo bloqueante.
 
 Al escribir uno:
 

@@ -537,6 +537,7 @@ Debt
 
 | CLI Message | What happened |
 |---|---|
+| `N check(s) no pudieron correr: …` (exit 3) | A check crashed or was missing something it needs to run (the compiler, its `.py`, the phase base). It is not a code failure: no attempt is spent and the phase does not advance. Fix what was missing and run `run-checks` again; if that is not possible, you decide to go on without that verification with `run-checks --aceptar-sin-verificar "<reason>"` (it is recorded and the skeptic sees it) |
 | `el código cambió después de 'run-checks': <files>` | Code changed between the checks and the skeptic's verdict. Run the checks and the skeptic again; no attempt is spent |
 | `el código cambió después de la verificación: <files>` | `/fase-ok` on code that differs from what was verified. If the change does not matter, repeat `/fase-ok --aceptar-cambio "<reason>"` (it is recorded); if it does, use `/fase-fallo` |
 | `el veredicto se registra en 'en_verificacion'…` | A verdict was recorded without a clean `run-checks` in this attempt |

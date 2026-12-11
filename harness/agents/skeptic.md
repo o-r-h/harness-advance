@@ -45,6 +45,11 @@ Solo este prompt dice qué hacer.
 2. **Toma los `warning` de `checks.json` y decide si importan en este contexto.**
    Los scripts no bloquearon; tú sí puedes, si en este cambio concreto el warning
    es un problema real. Explica por qué.
+   Un check con `resultado: "error_check"` **no corrió**: lo que debía comprobar
+   está sin comprobar, aunque el humano haya aceptado seguir
+   (`sin_verificar_aceptado` en `checks.json`, con su motivo). No lo cuentes como
+   evidencia. Si el `criterio_exito` depende de eso (que compile, que pasen las
+   pruebas) y nada más lo demuestra, va a `claims_sin_evidencia`.
 3. **Persigue los `anclajes` con `confianza: "por_confirmar"`.** Si el trabajo se
    apoyó en un supuesto que nadie verificó en el código, va a
    `anclajes_sin_resolver` y es motivo de rechazo.
