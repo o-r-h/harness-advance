@@ -58,16 +58,26 @@ def check_audit_comments(rel_path: str, texto_nuevo: str,
     regiones, sin_cerrar = audit_regions(lineas)
     numeros_agregados = {numero for numero, _ in agregadas}
 
+    # Un [B] sin cerrar que la fase no agregó es de otro ticket: se avisa, no bloquea.
     for numero, _ in sin_cerrar:
-        hallazgos.append(_hallazgo("audit_comments", severidad,
-                                   f"{rel_path}:{numero} marcador [B] sin su [E] de cierre"))
+        hallazgos.append(_hallazgo(
+            "audit_comments", severidad if numero in numeros_agregados else "warning",
+            f"{rel_path}:{numero} marcador [B] sin su [E] de cierre"))
 
+    # Se juzga solo el bloque más interno de cada línea agregada: un archivo que otro
+    # ticket envolvió completo no podría cambiar si también se exigiera el par de afuera.
     cubiertas: set[int] = set()
-    for inicio, fin, meta in regiones:
-        rango = set(range(inicio, fin + 1))
-        cubiertas |= rango
-        if not (rango & numeros_agregados):
-            continue  # bloque de un ticket anterior que esta tarea no tocó
+    juzgadas: list[tuple[int, int, dict]] = []
+    for numero in sorted(numeros_agregados):
+        contenedoras = [r for r in regiones if r[0] <= numero <= r[1]]
+        if not contenedoras:
+            continue
+        cubiertas.add(numero)
+        interna = max(contenedoras, key=lambda r: r[0])
+        if interna not in juzgadas:
+            juzgadas.append(interna)
+
+    for inicio, fin, meta in juzgadas:
         if meta["ticket"] != ctx["nroticket"]:
             hallazgos.append(_hallazgo(
                 "audit_comments", severidad,

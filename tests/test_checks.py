@@ -89,6 +89,44 @@ class TestCheckAuditComments(unittest.TestCase):
         self.assertEqual(checks.check_audit_comments("x.aspx.vb", VB_CORRECTO, [], CTX, CFG), [])
 
 
+VIEJO_ENVUELVE = ("'--[B] ISR 100001 JUAN PEREZ 01-01-2020\n"
+                  "Dim viejo As Integer = 1\n"
+                  + VB_CORRECTO +
+                  "'--[E] ISR 100001 JUAN PEREZ 01-01-2020\n")
+
+
+class TestCheckAuditCommentsBloqueInterno(unittest.TestCase):
+    """Un archivo que otro ticket envolvió completo: lo que se juzga es el bloque más
+    interno de cada línea agregada, no todos los que la envuelven."""
+
+    def test_bloque_del_ticket_dentro_del_par_de_otro_ticket_no_es_error(self):
+        agregadas = [(n, "") for n in range(4, 9)]  # el par 110722 completo
+        self.assertEqual(
+            checks.check_audit_comments("x.aspx.vb", VIEJO_ENVUELVE, agregadas, CTX, CFG), [])
+
+    def test_linea_agregada_cuyo_bloque_mas_interno_es_de_otro_ticket_es_error(self):
+        hallazgos = checks.check_audit_comments(
+            "x.aspx.vb", VIEJO_ENVUELVE, [(2, "Dim viejo")], CTX, CFG)
+        self.assertTrue(any("100001" in h["detalle"] for h in hallazgos))
+        self.assertTrue(all(h["severidad"] == "error" for h in hallazgos))
+
+    def test_un_b_viejo_sin_cerrar_que_la_fase_no_agrego_es_aviso(self):
+        texto = "'--[B] ISR 100001 JUAN PEREZ 01-01-2020\n" + VB_CORRECTO
+        hallazgos = checks.check_audit_comments(
+            "x.aspx.vb", texto, [(n, "") for n in range(3, 8)], CTX, CFG)
+        self.assertEqual(len(hallazgos), 1)
+        self.assertEqual(hallazgos[0]["severidad"], "warning")
+        self.assertIn("sin su [E]", hallazgos[0]["detalle"])
+
+    def test_un_b_agregado_sin_cerrar_es_error(self):
+        texto = "Public Class X\n'--[B] ISR 110722 OMAR RODRIGUEZ 28-07-2026\nDim x = 1\n"
+        hallazgos = checks.check_audit_comments(
+            "x.aspx.vb", texto, [(2, ""), (3, "")], CTX, CFG)
+        sin_cerrar = [h for h in hallazgos if "sin su [E]" in h["detalle"]]
+        self.assertEqual(len(sin_cerrar), 1)
+        self.assertEqual(sin_cerrar[0]["severidad"], "error")
+
+
 class TestCheckProhibited(unittest.TestCase):
     def setUp(self):
         self.rules = {"prohibido": [
