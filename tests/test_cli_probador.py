@@ -172,6 +172,26 @@ class TestRecordProbador(unittest.TestCase):
         self.falla()
         self.assertEqual(self.estado()["estado"], "en_correccion")
 
+    def test_con_cero_devoluciones_en_los_ajustes_el_probador_nunca_devuelve(self):
+        harness.write_json(self.root / ".claude" / "ajustes.json",
+                           {"limites": {"devoluciones_probador": 0}})
+        resultado = self.falla()
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertEqual(self.estado()["estado"], "esperando_humano")
+        self.assertEqual(self.estado()["historial_fallos"], [])
+        self.assertIn("/fase-fallo", resultado.stdout)
+
+    def test_el_tope_de_devoluciones_es_el_de_los_ajustes(self):
+        harness.write_json(self.root / ".claude" / "ajustes.json",
+                           {"limites": {"devoluciones_probador": 1}})
+        self.assertEqual(self.falla().returncode, 0)
+        self.assertEqual(self.estado()["estado"], "en_correccion")
+        self.esperar_al_humano()
+        self.falla()
+        estado = self.estado()
+        self.assertEqual(estado["estado"], "esperando_humano")
+        self.assertEqual(len(estado["historial_fallos"]), 1)
+
     def test_pasado_el_tope_la_falla_queda_para_el_humano(self):
         for _ in range(contracts.MAX_DEVOLUCIONES_PROBADOR):
             self.falla()

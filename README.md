@@ -23,6 +23,7 @@ checks) es Python puro, así que también se puede usar con otros modelos (ver
 - [El ciclo de un ticket](#el-ciclo-de-un-ticket)
 - [Prueba asistida](#prueba-asistida)
   - [Setup del proyecto: `/harness-setup`](#setup-del-proyecto-harness-setup)
+  - [Ajustes del proyecto: `/harness-ajustes`](#ajustes-del-proyecto-harness-ajustes)
 - [Hallazgos y biblioteca de lecciones](#hallazgos-y-biblioteca-de-lecciones)
   - [Curar la biblioteca](#curar-la-biblioteca)
 - [Instalación y despliegue](#instalación-y-despliegue)
@@ -155,6 +156,37 @@ Son `humano` los que exigen login, pagar o cobrar, algo que hace el navegador y 
 página (reabrir una pestaña cerrada), o comparar contra el mockup. El probador no
 teclea credenciales: si cae en un login, se detiene, entras tú en esa ventana y se le
 vuelve a invocar.
+
+### Ajustes del proyecto: `/harness-ajustes`
+
+Los topes del ciclo y el modelo de cada subagente tienen un valor de fábrica, y cada
+proyecto puede fijar el suyo. `/harness-ajustes` a secas muestra los vigentes;
+`/harness-ajustes clave=valor ...` los cambia, y quedan en
+`<proyecto>/.claude/ajustes.json`.
+
+| Ajuste | De fábrica | Qué es |
+|---|---|---|
+| `ensayos` | 3 | Veces que el ejecutor corre los checks sin entregar, por intento (1 a 10) |
+| `devoluciones_probador` | 2 | Veces que el probador devuelve una fase a corrección; `0` = nunca, todo te llega a ti (0 a 5) |
+| `rondas_auditoria` | 3 | Idas y vueltas entre el auditor y el planner antes de que el plan te llegue con lo que quede (1 a 5) |
+| `auditor`, `esceptico`, `probador`, `reflector`, `curador` | el de su definición | Modelo con el que corre ese subagente: `haiku`, `sonnet`, `opus`, `fable` o `proveedor/modelo` |
+
+Por ejemplo: `/harness-ajustes ensayos=5 esceptico=opus`. `clave=defecto` quita un
+ajuste y `--restablecer` los quita todos.
+
+- **No se preguntan al abrir la sesión.** Son perillas de la verificación: con qué
+  modelo se juzga y cuántas veces se reintenta. Para que una fase se pueda comparar
+  con otra tienen que quedar escritos y cambiar solo cuando tú lo decides.
+- **Los cambias tú, no el agente.** El agente solo puede pasar al CLI los valores que
+  tecleaste en ese turno: no puede subirse sus propios topes, ni editar el archivo.
+- **Sin fijar el modelo del escéptico**, sigue juzgando con otro modelo que el que
+  ejecutó. Si lo fijas, es tu decisión: el harness avisa si coincide con el ejecutor.
+- **El modelo del ejecutor no va aquí.** Es un agente del perfil: se cambia en el
+  `model:` de su `.md`, en la carpeta de agentes del proyecto.
+- **En ZCode los modelos por rol no se aplican desde aquí**: allí cada subagente toma
+  el modelo de su definición, que se fija al desplegar. Los topes sí valen.
+- **El esfuerzo de razonamiento no es un ajuste aparte.** Con `proveedor/modelo` va en
+  el propio nombre (`...$high`); con los alias de Claude el harness no lo fija.
 
 ### Setup del proyecto: `/harness-setup`
 
@@ -415,6 +447,7 @@ ver [Crear el perfil de un proyecto nuevo](docs/tecnico.md#crear-el-perfil-de-un
 | Comando | Cuándo |
 |---|---|
 | `/harness-setup` | Una vez por proyecto: qué navegador y qué base usa el probador (ver [Prueba asistida](#prueba-asistida)) |
+| `/harness-ajustes [clave=valor ...]` | Ver o cambiar los topes del ciclo y el modelo de cada subagente en este proyecto (ver [Ajustes del proyecto](#ajustes-del-proyecto-harness-ajustes)) |
 | `/harness-doctor` | Revisa, sin cambiar nada, si el harness y el proyecto están bien instalados: Python, git, hooks registrados, perfil, checks declarados, prueba asistida y la fase activa. Cada falla trae su remedio |
 | `/ticket-abrir <requerimiento o ruta .md>` | Empezar un ticket: pide número, desarrollador y fecha, y genera el plan |
 | `/plan-ok [sin-auditar <motivo>]` | Aprobar el plan del ticket, después de leer `plan.md` y el resumen que muestra el agente (por fase: checks, prueba manual y reintentos, con aviso de las fases que se cierran sin humano o sin checks, y las objeciones del auditor que sigan sin resolver). Sin esto no se abre ninguna fase. Si el plan cambia después, hay que aprobarlo de nuevo. `sin-auditar <motivo>` aprueba un plan que el auditor no revisó; lo decides solo tú |

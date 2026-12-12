@@ -446,6 +446,19 @@ class TestAuditoriaDelPlan(ConTicket):
         self.assertIn("tope de 3 rondas", cuarta.stderr)
         self.assertEqual(len(self.rondas()), 3)
 
+    def test_el_tope_de_rondas_es_el_que_fijan_los_ajustes_del_proyecto(self):
+        harness.write_json(self.root / ".claude" / "ajustes.json",
+                           {"limites": {"rondas_auditoria": 1}})
+        unica = self.objetar()
+        self.assertEqual(unica.returncode, 0, unica.stderr)
+        self.assertIn("ronda 1 de 1", unica.stdout)
+        self.assertIn("Tope de rondas", unica.stdout)
+        self.assertIn("ronda 1 de 1", self.cli("resumen-plan").stdout)
+        self.cambiar_plan("criterio de la ronda 2")
+        segunda = self.auditar()
+        self.assertEqual(segunda.returncode, 1)
+        self.assertIn("tope de 1 rondas", segunda.stderr)
+
     def test_la_aprobacion_del_humano_reinicia_las_rondas(self):
         self.tres_rondas_con_objeciones()
         self.assertEqual(self.cli("aprobar-plan").returncode, 0)

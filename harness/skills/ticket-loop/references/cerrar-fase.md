@@ -7,7 +7,8 @@ registra sobre la fase activa. Si la fase siguiente ya se abrió, registra la
 propuesta igual, indicando la fase cerrada:
 `CLI record-hallazgos --archivo <ruta> --ticket <id> --fase <fase>`.
 
-1. Invoca al **subagente `reflector`, con contexto aislado**. Dale: la fase de
+1. Invoca al **subagente `reflector`, con contexto aislado** y con el modelo que diga
+   `CLI modelo-agente reflector` (si no imprime nada, sin `model`). Dale: la fase de
    `plan.json`; el `historial_fallos` completo; el `checks.json` y el
    `veredicto.json` de **cada** `intento_N`; el resultado de la prueba manual y, si
    existe, el `prueba_asistida.md` de cada intento; y

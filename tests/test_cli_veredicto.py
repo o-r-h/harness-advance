@@ -208,6 +208,12 @@ class TestEvidenciaAtadaAlCambio(TestRecordVeredicto):
         (self.root / ".claude" / "prueba_asistida.json").write_text("{}", encoding="utf-8")
         self.assertEqual(self.aprobar().returncode, 0, self.aprobar().stderr)
 
+    def test_cambiar_los_ajustes_a_mitad_de_la_fase_no_mueve_la_huella(self):
+        self.preparar()
+        harness.write_json(self.root / ".claude" / "ajustes.json", {"limites": {"ensayos": 5}})
+        resultado = self.aprobar()
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
     def test_fase_ok_se_rechaza_si_el_codigo_cambio_tras_el_veredicto(self):
         self.preparar()
         self.aprobar()

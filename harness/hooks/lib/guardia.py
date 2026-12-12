@@ -40,6 +40,9 @@ SOLO_CLI = frozenset({
     "cambio.diff", "veredicto.json", "ensayo.json", "probador.json",
 })
 CARPETAS_SOLO_CLI = frozenset({"base_sucios"})
+# Los ajustes del proyecto viven en .claude/, fuera de .harness/: los cambia el humano
+# con /harness-ajustes y los escribe el CLI.
+AJUSTES = "ajustes.json"
 EDITAN = frozenset({"edit", "write", "multiedit"})
 
 RE_COMANDO = re.compile(r"^/(?:[\w.-]+:)*(?P<comando>[a-z][a-z0-9-]*)(?:\s+(?P<resto>.*))?$",
@@ -48,6 +51,7 @@ RE_CLI = re.compile(r"""cli\.py["']?\s+(?P<sub>[a-z][a-z-]*)(?P<resto>[^;&|\n]*)
 RE_PROYECTO = re.compile(r"""--project[\s=]+(?:"([^"]+)"|'([^']+)'|(\S+))""")
 RE_DECISION = re.compile(r"""--decision[\s=]+["']?(ok|no|editar)\b""")
 RE_OK = re.compile(r"""--resultado[\s=]+["']?ok\b""")
+RE_COMILLAS = re.compile(r"""["'\\]""")
 RE_ESCRIBE = re.compile(
     r"(?<![\d&>])>{1,2}(?![&>])|\btee\b|\bsed\s+-i|\brm\s|\bmv\s|\bdel\s|\btruncate\b"
     r"|Remove-Item|Move-Item|Set-Content|Add-Content|Out-File|Clear-Content"
@@ -81,6 +85,9 @@ def motivo_archivo(ruta_archivo: str) -> str:
     if any(partes[i:i + 2] == (".claude", "biblioteca") for i in range(len(partes) - 1)):
         return (f"{ruta.name} es de la biblioteca de lecciones: la escribe solo el CLI, "
                 f"cuando el humano decide sobre un hallazgo o una curación")
+    if partes[-2:] == (".claude", AJUSTES):
+        return (f"{AJUSTES} son los ajustes del proyecto: los cambia el humano con "
+                f"/harness-ajustes clave=valor y los escribe solo el CLI")
     if CARPETA not in partes:
         return ""
     dentro = partes[partes.index(CARPETA) + 1:]
@@ -95,11 +102,12 @@ def motivo_archivo(ruta_archivo: str) -> str:
 
 def motivo_escritura(comando: str) -> str:
     """Por qué ese comando de terminal no corre: escribe sobre el estado del CLI."""
-    if CARPETA not in comando and "biblioteca" not in comando:
+    if not any(nombre in comando for nombre in (CARPETA, "biblioteca", AJUSTES)):
         return ""
     if not RE_ESCRIBE.search(comando):
         return ""
-    tocado = next((n for n in sorted(SOLO_CLI | CARPETAS_SOLO_CLI) if n in comando), None)
+    tocado = next((n for n in sorted(SOLO_CLI | CARPETAS_SOLO_CLI | {AJUSTES})
+                   if n in comando), None)
     if tocado is None:
         return ""
     return (f"ese comando escribe sobre {tocado}, que solo escribe el CLI del harness. "
@@ -180,7 +188,19 @@ def comando_que_decide(subcomando: str, resto: str) -> str | None:
         return subcomando
     if subcomando == "reabrir-fase":
         return "fase-reabrir"
+    if subcomando == "ajustes":
+        # Verlos no decide nada; cambiarlos sí.
+        return "harness-ajustes" if cambios_de_ajustes(resto) else None
     return None
+
+
+def cambios_de_ajustes(resto: str) -> list[str]:
+    """Lo que ese `ajustes ...` cambiaría: cada `clave=valor` y cada opción que no sea
+    el proyecto. Se comparan como los leería la terminal, sin comillas ni escapes, para
+    que `"ensayos"=9` no pase por distinto de `ensayos=9`; y cualquier opción cuenta,
+    porque el CLI acepta `--restablecer` abreviado."""
+    argumentos = RE_COMILLAS.sub("", RE_PROYECTO.sub(" ", resto)).split()
+    return [a for a in argumentos if "=" in a or a.startswith("--")]
 
 
 def marca_apagada() -> bool:
@@ -218,6 +238,13 @@ def motivo_decision(comando: str, cwd: str | None, sesion: str | None) -> str:
                 and not str(marca.get("argumentos", "")).startswith("sin-auditar")):
             return ("aprobar el plan sin auditar lo decide el humano con sus palabras: "
                     "/plan-ok sin-auditar <motivo>. Él escribió /plan-ok a secas")
+        if subcomando == "ajustes":
+            tecleado = set(str(marca.get("argumentos", "")).split())
+            ajenos = [c for c in cambios_de_ajustes(resto) if c not in tecleado]
+            if ajenos:
+                return (f"el humano no escribió {', '.join(ajenos)} en /harness-ajustes: "
+                        f"los ajustes del proyecto cambian solo a los valores que él "
+                        f"tecleó")
         if (subcomando == "reabrir-fase" and "--intentos" in resto
                 and "--intentos" not in str(marca.get("argumentos", ""))):
             return ("cuántos intentos más recibe la fase lo decide el humano: sin que él "

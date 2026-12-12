@@ -22,6 +22,7 @@ checks) is pure Python, so it can also be used with other models (see
 - [The ticket cycle](#the-ticket-cycle)
 - [Assisted test](#assisted-test)
   - [Project setup: `/harness-setup`](#project-setup-harness-setup)
+  - [Project settings: `/harness-ajustes`](#project-settings-harness-ajustes)
 - [Findings and lessons library](#findings-and-lessons-library)
   - [Curate the library](#curate-the-library)
 - [Installation and deployment](#installation-and-deployment)
@@ -144,6 +145,38 @@ cannot keep the phase spinning. Approving is still yours alone.
 does rather than the page (reopening a closed tab), or comparing against the mockup.
 The tester never types credentials: if it hits a login, it stops, you sign in in that
 window, and it is invoked again.
+
+### Project settings: `/harness-ajustes`
+
+The cycle's limits and each subagent's model have a factory value, and each project
+can set its own. Plain `/harness-ajustes` shows the current ones;
+`/harness-ajustes key=value ...` changes them, and they are stored in
+`<project>/.claude/ajustes.json`.
+
+| Setting | Factory | What it is |
+|---|---|---|
+| `ensayos` | 3 | Times the executor may run the checks without delivering, per attempt (1 to 10) |
+| `devoluciones_probador` | 2 | Times the tester sends a phase back to correction; `0` = never, everything reaches you (0 to 5) |
+| `rondas_auditoria` | 3 | Rounds between the auditor and the planner before the plan reaches you with whatever is left (1 to 5) |
+| `auditor`, `esceptico`, `probador`, `reflector`, `curador` | the one in its definition | Model that subagent runs with: `haiku`, `sonnet`, `opus`, `fable` or `provider/model` |
+
+For example: `/harness-ajustes ensayos=5 esceptico=opus`. `key=defecto` removes one
+setting and `--restablecer` removes them all.
+
+- **They are not asked at session start.** These are verification knobs: which model
+  judges and how many retries there are. For one phase to be comparable with another
+  they must be written down and change only when you decide.
+- **You change them, not the agent.** The agent can only pass to the CLI the values you
+  typed in that turn: it cannot raise its own limits or edit the file.
+- **With no model set for the skeptic**, it keeps judging with a different model than
+  the executor's. If you set one, that is your call: the harness warns when it matches
+  the executor.
+- **The executor's model does not go here.** It is a profile agent: change the `model:`
+  of its `.md`, in the project's agents folder.
+- **In ZCode per-role models do not apply from here**: there each subagent takes the
+  model from its definition, set at deploy time. The limits do apply.
+- **Reasoning effort is not a separate setting.** With `provider/model` it goes in the
+  name itself (`...$high`); with Claude aliases the harness does not set it.
 
 ### Project setup: `/harness-setup`
 
@@ -361,6 +394,7 @@ see [Create a new project profile](docs/tecnico.md#crear-el-perfil-de-un-proyect
 | Command | When |
 |---|---|
 | `/harness-setup` | Once per project: which browser and which database the tester uses (see [Assisted test](#assisted-test)) |
+| `/harness-ajustes [key=value ...]` | See or change the cycle's limits and each subagent's model in this project (see [Project settings](#project-settings-harness-ajustes)) |
 | `/harness-doctor` | Checks, without changing anything, whether the harness and the project are installed correctly: Python, git, registered hooks, profile, declared checks, assisted test and the active phase. Each failure comes with its fix |
 | `/ticket-abrir <requirement or .md path>` | Start a ticket: asks for number, developer, and date, and generates the plan |
 | `/fase fase_N` | Run a phase's full cycle; ends at the manual test script |

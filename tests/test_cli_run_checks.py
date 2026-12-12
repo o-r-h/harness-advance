@@ -376,6 +376,17 @@ class TestEnsayo(ConFaseAbierta):
         self.assertEqual(harness.read_json(self.intento(1) / "ensayo.json")["numero"], 3)
         self.assertEqual(self.estado()["intento_actual"], 1)
 
+    def test_el_tope_es_el_que_fijan_los_ajustes_del_proyecto(self):
+        harness.write_json(self.root / ".claude" / "ajustes.json", {"limites": {"ensayos": 1}})
+        self.escribir(SIN_AUDITAR)
+        primero = self.cli("run-checks", "--ensayo")
+        self.assertIn("ENSAYO 1/1", primero.stdout)
+        self.assertIn("0 ensayo(s) más", primero.stdout)
+        segundo = self.cli("run-checks", "--ensayo")
+        self.assertEqual(segundo.returncode, 1)
+        self.assertIn("1 ensayos", segundo.stderr)
+        self.assertEqual(harness.read_json(self.intento(1) / "ensayo.json")["numero"], 1)
+
     def test_el_tope_se_cuenta_de_nuevo_en_el_intento_siguiente(self):
         self.escribir(SIN_AUDITAR)
         for _ in range(3):

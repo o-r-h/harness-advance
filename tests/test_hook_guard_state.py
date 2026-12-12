@@ -119,6 +119,10 @@ class TestElEstadoLoEscribeSoloElCli(ConProyecto):
         harness.write_json(self.ticket / "plan_aprobado.json", {"aprobaciones": []})
         self.assertBloquea(self.editar(self.ticket / "ticket.md"), "ticket.md")
 
+    def test_los_ajustes_del_proyecto_tampoco_se_editan_a_mano(self):
+        self.assertBloquea(self.editar(self.root / ".claude" / "ajustes.json"),
+                           "ajustes.json", "/harness-ajustes")
+
     def test_la_biblioteca_de_lecciones_tampoco_se_edita_a_mano(self):
         self.assertBloquea(self.editar(self.root / ".claude" / "biblioteca" / "INDEX.md"),
                            "biblioteca")
@@ -267,6 +271,39 @@ class TestLasDecisionesDelHumano(ConProyecto):
         self.humano_escribe("/fase-reabrir el criterio estaba mal leído --intentos 5")
         self.assertDejaPasar(self.bash(con_mas))
 
+    def test_ver_los_ajustes_no_necesita_marca(self):
+        self.assertDejaPasar(self.bash(f"{CLI} ajustes"))
+        self.assertDejaPasar(self.bash(f'{CLI} ajustes --project="{self.root}"'))
+        self.assertDejaPasar(self.bash(f"{CLI} modelo-agente auditor"))
+
+    def test_cambiar_los_ajustes_lo_decide_el_humano(self):
+        self.assertBloquea(self.bash(f"{CLI} ajustes ensayos=9"), "/harness-ajustes")
+        self.humano_escribe("/harness-ajustes ensayos=5 esceptico=opus")
+        self.assertDejaPasar(self.bash(f"{CLI} ajustes ensayos=5 esceptico=opus"))
+        self.assertDejaPasar(self.bash(f"{CLI} ajustes esceptico=opus"))
+
+    def test_solo_valen_los_valores_que_el_humano_tecleo(self):
+        self.humano_escribe("/harness-ajustes ensayos=5")
+        self.assertBloquea(self.bash(f"{CLI} ajustes ensayos=9"), "ensayos=9")
+        self.assertBloquea(self.bash(f"{CLI} ajustes ensayos=5 esceptico=haiku"),
+                           "esceptico=haiku")
+        self.assertBloquea(self.bash(f"{CLI} ajustes ensayos=50"), "ensayos=50")
+
+    def test_disfrazar_el_valor_no_lo_cuela(self):
+        self.humano_escribe("/harness-ajustes ensayos=5")
+        for disfraz in ('"ensayos"=9', "ensa''yos=9", "ensayos\\=9", "'ensayos=9'",
+                        "--res", "ensayos=5 --restablecer"):
+            with self.subTest(disfraz=disfraz):
+                self.assertBloquea(self.bash(f"{CLI} ajustes {disfraz}"))
+        self.assertDejaPasar(self.bash(f'{CLI} ajustes "ensayos=5"'))
+        self.assertDejaPasar(self.bash(f"{CLI} ajustes 2>&1"))
+
+    def test_restablecer_los_ajustes_exige_que_el_humano_lo_haya_escrito(self):
+        self.humano_escribe("/harness-ajustes ensayos=5")
+        self.assertBloquea(self.bash(f"{CLI} ajustes --restablecer"), "--restablecer")
+        self.humano_escribe("/harness-ajustes --restablecer")
+        self.assertDejaPasar(self.bash(f"{CLI} ajustes --restablecer"))
+
     def test_las_decisiones_sobre_la_biblioteca_son_del_humano(self):
         casos = (("resolver-hallazgo --decision ok --id h1", "hallazgo-ok"),
                  ("resolver-hallazgo --decision no --id h1 --motivo x", "hallazgo-no"),
@@ -331,6 +368,10 @@ class TestEscribirElEstadoDesdeLaTerminal(ConProyecto):
                 "cat x | tee .harness/tickets/T-1/auditoria_plan.json"):
             with self.subTest(comando=comando[:30]):
                 self.assertBloquea(self.bash(comando))
+
+    def test_los_ajustes_no_se_pisan_desde_la_terminal(self):
+        self.assertBloquea(self.bash('echo "{}" > .claude/ajustes.json'), "ajustes.json")
+        self.assertDejaPasar(self.bash("cat .claude/ajustes.json"))
 
     def test_leer_el_estado_no_se_bloquea(self):
         for comando in ("cat .harness/tickets/T-1/fase_1/fase_state.json",

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import auditoria_plan, contracts, harness, plan_aprobado
+from . import ajustes, auditoria_plan, contracts, harness, plan_aprobado
 from . import hallazgos as lib_hallazgos
 
 AGENTE, HUMANO = "agente", "humano"
@@ -100,7 +100,7 @@ def _notas_del_intento(raiz: Path, ticket_id: str, estado: dict) -> list[str]:
     carpeta = harness.intento_dir(raiz, ticket_id, estado["fase_id"], estado["intento_actual"])
     ensayos = (_json(carpeta / contracts.ARCHIVO_ENSAYO) or {}).get("numero")
     if isinstance(ensayos, int) and not isinstance(ensayos, bool):
-        notas.append(f"Ensayos de este intento: {ensayos}/{contracts.MAX_ENSAYOS}")
+        notas.append(f"Ensayos de este intento: {ensayos}/{ajustes.limite(raiz, 'ensayos')}")
     return notas
 
 
@@ -152,7 +152,8 @@ def datos(project_root: str | Path, sesion: str | None = None) -> dict:
             return queda(AGENTE, "valida el plan y pásalo por el auditor (skill ticket-loop, "
                                  "'Al abrir un ticket', pasos 5 y 6)", plan=SIN_AUDITAR)
         objetado = auditoria == auditoria_plan.CON_OBJECIONES
-        if objetado and auditoria_plan.en_este_ciclo(carpeta) < auditoria_plan.MAX_RONDAS:
+        if objetado and auditoria_plan.en_este_ciclo(carpeta) < ajustes.limite(
+                raiz, "rondas_auditoria"):
             return queda(AGENTE, "corrige el plan según las objeciones del auditor y vuelve "
                                  "a auditarlo (references/auditar-plan.md)",
                          plan=CON_OBJECIONES)

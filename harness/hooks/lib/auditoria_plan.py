@@ -75,8 +75,9 @@ def lineas_de_objeciones(ronda: dict) -> list[str]:
             for o in ronda.get("objeciones") or [] if isinstance(o, dict)]
 
 
-def lineas(carpeta_ticket: Path, plan: dict) -> list[str]:
-    """Qué dijo el auditor del plan tal como está, para el resumen que ve el humano."""
+def lineas(carpeta_ticket: Path, plan: dict, tope: int = MAX_RONDAS) -> list[str]:
+    """Qué dijo el auditor del plan tal como está, para el resumen que ve el humano.
+    `tope` es el de rondas del proyecto, si sus ajustes fijan otro."""
     ronda = de_este_plan(carpeta_ticket, plan)
     if ronda is None:
         todas = rondas(carpeta_ticket)
@@ -84,7 +85,7 @@ def lineas(carpeta_ticket: Path, plan: dict) -> list[str]:
             return [f"Auditoría: SIN AUDITAR — el plan cambió después de la ronda "
                     f"{todas[-1].get('ronda', '?')}; lo que ves no lo revisó el auditor."]
         return ["Auditoría: SIN AUDITAR — ningún auditor revisó este plan."]
-    cabecera = f"Auditoría (ronda {ronda.get('ronda', '?')} de {MAX_RONDAS})"
+    cabecera = f"Auditoría (ronda {ronda.get('ronda', '?')} de {tope})"
     if ronda.get("aprobado") is True:
         return [f"{cabecera}: sin objeciones."]
     return [f"{cabecera}: {_cuantas(ronda.get('objeciones') or [])} sin resolver:",

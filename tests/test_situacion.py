@@ -129,6 +129,14 @@ class TestAntesDeLasFases(Base):
         self.assertEqual((d["plan"], d["turno"]), ("con_objeciones", "humano"))
         self.assertIn("/plan-ok", d["siguiente"])
 
+    def test_con_una_sola_ronda_en_los_ajustes_el_plan_objetado_va_al_humano(self):
+        harness.write_json(self.root / ".claude" / "ajustes.json",
+                           {"limites": {"rondas_auditoria": 1}})
+        self.con_plan(aprobado=False)
+        auditoria_plan.registrar(self.carpeta, PLAN, {"aprobado": False, "objeciones": []}, HOY)
+        d = self.ver()
+        self.assertEqual((d["plan"], d["turno"]), ("con_objeciones", "humano"))
+
     def test_plan_auditado_espera_la_aprobacion_del_humano(self):
         self.con_plan(aprobado=False)
         auditoria_plan.registrar(self.carpeta, PLAN,
@@ -182,6 +190,13 @@ class TestDentroDeUnaFase(Base):
         harness.write_json(harness.intento_dir(self.root, TICKET, "fase_1", 1)
                            / "ensayo.json", {"numero": 2, "checks": []})
         self.assertTrue(any("2/3" in n for n in self.ver()["notas"]))
+
+    def test_los_ensayos_se_cuentan_contra_el_tope_de_los_ajustes(self):
+        harness.write_json(self.root / ".claude" / "ajustes.json", {"limites": {"ensayos": 5}})
+        self.con_fase()
+        harness.write_json(harness.intento_dir(self.root, TICKET, "fase_1", 1)
+                           / "ensayo.json", {"numero": 2, "checks": []})
+        self.assertTrue(any("2/5" in n for n in self.ver()["notas"]))
 
     def test_en_verificacion_sigue_el_esceptico(self):
         self.con_fase("en_verificacion")

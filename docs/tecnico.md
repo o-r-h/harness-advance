@@ -155,7 +155,9 @@ aceptan `--project <ruta>`; si no se indica, se usa el proyecto del directorio a
 | `validate --contrato <nombre> --archivo <ruta>` | Valida un JSON contra su contrato (`plan`, `checks`, `veredicto`, `fase_state`, `ticket_context`, `hallazgos`, `prueba_asistida`). Con `plan`, si junto al archivo hay un `ticket.md`, cada cita de `fases[].citas` tiene que aparecer textual en él |
 | `run-checks [--ensayo] [--aceptar-sin-verificar <motivo>]` | Corre los checks de la fase —los `checks_obligatorios` del perfil y los `checks_deterministas` del plan, cada uno una vez— y escribe `checks.json`. Se rechaza, sin gastar intento, si el plan cambió desde que se aprobó. Con errores bloqueantes registra el fallo (origen `check`), suma el intento o escala, y sale con 1. **Regla de parada:** si alguno de esos checks ya había hecho fallar la entrega del intento anterior, la fase escala aunque queden intentos, y la razón del fallo lo dice (`repite el fallo del intento anterior en: …`); el intento que abre una reapertura no se compara con el anterior. Con `--ensayo` corre lo mismo sin entregar: escribe `ensayo.json` en vez de `checks.json`, no toca el intento ni el estado, lista los fallos y avisa de los que repetirían; solo en `en_ejecucion` o `en_correccion`, hasta 3 por intento, y sale con 0, 1 o 3 igual que la entrega. Si ninguno falló pero alguno no pudo correr (`error_check`), el resultado es `no_verificado` y sale con 3, sin gastar intento ni avanzar, salvo que el humano pase `--aceptar-sin-verificar` con su motivo, que queda en `sin_verificar_aceptado`. Si no, deja la fase en `en_verificacion`. Guarda en `checks.json` la `huella_cambio` (los archivos del cambio de la fase, medido contra `base.json`, y el sha256 de cada uno) y el `base_commit`, y agrega un `warning` `verificacion_tocada` por cada pieza de verificación que la fase tocó sin que el plan la nombre |
 | `record-veredicto --archivo [--modelo-esceptico]` | Registra el veredicto del escéptico; si rechaza, incrementa el intento. Se rechaza si el plan cambió desde que se aprobó. Solo en `en_verificacion` y con el `checks.json` del intento; si el código cambió desde `run-checks` lo rechaza nombrando los archivos, sin gastar intento. `--modelo-esceptico` guarda en `juicio_esceptico.modelo` qué modelo juzgó |
-| `modelo-esceptico --ejecutor <modelo\|desconocido>` | Imprime con qué modelo debe juzgar el escéptico, para que quien juzga no comparta los puntos ciegos de quien hizo el trabajo. Manda `esceptico.modelo` de `rules.json` (un alias de Claude o `proveedor/modelo`). Sin él: en Claude Code, `sonnet`, salvo que el ejecutor ya sea Sonnet (entonces `opus`); en ZCode, el `model:` del `skeptic` instalado, porque la invocación no admite modelo. En ZCode avisa si el escéptico hereda el de la sesión o juzga con la misma familia que el ejecutor, y es un error con remedio si el perfil fija un modelo que el instalado no usa |
+| `modelo-esceptico --ejecutor <modelo\|desconocido>` | Imprime con qué modelo debe juzgar el escéptico, para que quien juzga no comparta los puntos ciegos de quien hizo el trabajo. Manda el `esceptico` de `.claude/ajustes.json` si el humano lo fijó; si no, `esceptico.modelo` de `rules.json` (un alias de Claude o `proveedor/modelo`). Sin él: en Claude Code, `sonnet`, salvo que el ejecutor ya sea Sonnet (entonces `opus`); en ZCode, el `model:` del `skeptic` instalado, porque la invocación no admite modelo. En ZCode avisa si el escéptico hereda el de la sesión o juzga con la misma familia que el ejecutor, y es un error con remedio si el perfil fija un modelo que el instalado no usa |
+| `modelo-agente <auditor\|probador\|reflector\|curador>` | Imprime el modelo que `.claude/ajustes.json` fija para ese subagente, para pasarlo en `model` al invocarlo; no imprime nada si vale el de su definición (lo dice por stderr). En ZCode nunca imprime: la invocación no admite modelo, y avisa si los ajustes piden uno. Con `esceptico` remite a `modelo-esceptico` |
+| `ajustes [clave=valor ...] [--restablecer]` | Sin argumentos, muestra los topes del ciclo y el modelo de cada subagente con su valor vigente y el de fábrica. Con `clave=valor`, valida y escribe `.claude/ajustes.json`; `clave=defecto` quita uno y `--restablecer` los quita todos. Con un valor inválido no escribe nada. Cambiar es del humano: exige que haya tecleado esos mismos valores en `/harness-ajustes` |
 | `generar-prueba --pasos-json` | Valida los pasos (`paso`, `esperado`, `quien` = `agente`\|`humano`; un `agente` lleva `esperado`; un `humano` explícito lleva `motivo`; sin `quien` es `humano`), escribe `prueba_manual.md` y `prueba_pasos.json`, y cuenta los pasos del probador. Avisa, sin rechazar, si hay pasos `agente` y falta el setup, el setup es inválido, o `prueba_asistida.json` dice `"navegador": null` (el probador corre entonces solo los de consulta o API) |
 | `setup-prueba [--navegador <s> \| --sin-navegador] [--base <s> \| --sin-base] [--ambiente] [--prohibida <h>]...` | Sin opciones, muestra la configuración de la prueba asistida. Con ellas, exige decidir navegador **y** base, valida y escribe `.claude/prueba_asistida.json`. `--ambiente` y `--prohibida` solo con `--base`. Rechaza un proyecto sin `.claude/rules.json` |
 | `record-manual --resultado ok\|fallo [--paso --observacion] [--aceptar-cambio <motivo>]` | Registra la prueba manual. Un `ok` se rechaza si el plan cambió desde que se aprobó, o si el código cambió desde `run-checks`, salvo que el humano pase `--aceptar-cambio` con su motivo, que queda en `prueba_manual.cambio_posterior`. Un `fallo` entra siempre. Con `ok`, avisa sin rechazar si el guion tenía pasos del probador y falta `prueba_asistida.md`, o si ese reporte tiene pasos `falla` |
@@ -238,7 +240,7 @@ rastrear (`null` si el proyecto no tiene git; entonces no se compara nada).
 `record-veredicto` y `record-manual --resultado ok` la recalculan y rechazan si
 cambió, nombrando los archivos: lo que juzgó el escéptico y lo que probó el humano
 tiene que ser el mismo código que pasó los checks. No cuentan como cambio de la fase
-`.harness/`, `.claude/biblioteca/`, `.claude/prueba_asistida.json`,
+`.harness/`, `.claude/biblioteca/`, `.claude/prueba_asistida.json`, `.claude/ajustes.json`,
 `.claude/agents/probador.md` ni, en ZCode, `.zcode/agents/`: los dos últimos son
 copias que el harness escribe con la fase abierta. Por eso los archivos de trabajo del
 ciclo van dentro de `.harness/`.
@@ -344,7 +346,8 @@ reglas que no dependen de ningún prompt:
 
 - **Un plan que cambia vuelve a estar sin auditar**: la ronda vale para su huella.
 - **El mismo plan no se audita dos veces**: repetir hasta que apruebe no es auditar.
-- **El ir y venir tiene tope**: 3 rondas (`MAX_RONDAS`) desde la última aprobación
+- **El ir y venir tiene tope**: 3 rondas (`MAX_RONDAS`; el proyecto puede fijar otro
+  con `rondas_auditoria` en sus ajustes) desde la última aprobación
   del humano. Al llegar, el planner deja de corregir y las objeciones que queden van
   al humano en `resumen-plan`.
 
@@ -367,7 +370,7 @@ terminal (una redirección, `sed -i`, `rm`, `mv`, `tee`, `Set-Content`, un
 `ticket_state.json`, `plan_aprobado.json`, `auditoria_plan.json`, `fase_state.json`,
 `base.json`, `base_sucios/`, `hallazgos.json`, `curacion.json`, `cierre.md`,
 `checks.json`, `ensayo.json`, `probador.json`, `piezas.json`, `cambio.diff` y `veredicto.json`, dentro de `.harness/`;
-y todo `.claude/biblioteca/`. `ticket.md` queda protegido desde que su plan está
+todo `.claude/biblioteca/`, y `.claude/ajustes.json`. `ticket.md` queda protegido desde que su plan está
 aprobado. Lo que el agente escribe para entregarle algo al CLI tiene otro nombre
 (`*_entrada.json`, `propuesta_*.json`, `plan.json`, `resultado.md`) y no se toca.
 Leer el estado nunca se bloquea.
@@ -388,8 +391,10 @@ guardia exige la marca de la misma sesión:
 | `resolver-hallazgo --decision ok\|no\|editar` | `/hallazgo-ok`, `/hallazgo-no`, `/hallazgo-editar` |
 | `resolver-curacion --decision ok\|no\|editar` | `/curacion-ok`, `/curacion-no`, `/curacion-editar` |
 | `hallazgo --texto`, `hallazgo-hecho` | `/hallazgo`, `/hallazgo-hecho` |
+| `ajustes clave=valor …`, `ajustes --restablecer` | `/harness-ajustes` con **esos mismos** `clave=valor` (o `--restablecer`) entre sus argumentos |
 
-Un `record-manual --resultado fallo` y el resto del ciclo no necesitan marca.
+Un `record-manual --resultado fallo`, ver los ajustes (`ajustes` a secas) y el resto
+del ciclo no necesitan marca.
 
 **3. Una fase de solo lectura no modifica el proyecto.** Con la fase en
 `en_ejecucion` o `en_correccion`, si sus `herramientas_permitidas` no incluyen `edit`
@@ -407,6 +412,40 @@ dos hooks (ver `docs/hook-payloads.md`) y `doctor` lo avisa. Si la marca fallara
 tus propios `/plan-ok` quedaran bloqueados, se apaga con la variable de entorno
 `HARNESS_MARCA_HUMANA=off`, fijada antes de abrir la sesión; la guardia del estado
 sigue activa.
+
+### Ajustes del proyecto
+
+`<proyecto>/.claude/ajustes.json` guarda lo que el proyecto cambia respecto del valor
+de fábrica. Lo escribe solo `ajustes`; ningún perfil lo trae, porque el despliegue
+copia el perfil sin borrar y lo pisaría. Sin archivo, o con uno inválido, vale lo de
+fábrica; uno inválido es `falla` en `doctor` y lo dice `ajustes`.
+
+```json
+{"limites": {"ensayos": 5, "devoluciones_probador": 1, "rondas_auditoria": 2},
+ "modelos": {"esceptico": "opus", "auditor": "sonnet"}}
+```
+
+| Clave | De fábrica | Rango | Dónde se lee |
+|---|---|---|---|
+| `limites.ensayos` | 3 (`contracts.MAX_ENSAYOS`) | 1–10 | `run-checks --ensayo`, `estado` |
+| `limites.devoluciones_probador` | 2 (`contracts.MAX_DEVOLUCIONES_PROBADOR`) | 0–5 | `record-probador`, el guion de `generar-prueba` |
+| `limites.rondas_auditoria` | 3 (`auditoria_plan.MAX_RONDAS`) | 1–5 | `record-auditoria`, `resumen-plan`, `estado` |
+| `modelos.<rol>` | el `model:` del agente | alias de Claude o `proveedor/modelo` | `modelo-agente`, `modelo-esceptico` |
+
+- **Se leen en cada paso**, no al abrir la fase: un cambio vale desde el siguiente
+  subcomando. No cuentan como cambio de la fase, así que tocarlos con una fase abierta
+  no invalida los checks ni el veredicto.
+- **El modelo es por invocación.** En Claude Code el orquestador pregunta
+  `modelo-agente <rol>` (o `modelo-esceptico`) antes de invocar al subagente y pasa lo
+  que imprima en `model`; los `.md` instalados no se tocan, así que `doctor --fuente`
+  no ve diferencias. En ZCode la invocación no admite modelo: sale de la definición
+  del agente, que se fija al desplegar.
+- **Por qué no se preguntan al iniciar la sesión**: el reporte cruza rechazos por
+  modelo y fases entre sí. Un valor que cambia de una sesión a otra sin quedar escrito
+  deja esa comparación sin sentido.
+- **El esfuerzo de razonamiento no es un ajuste**: con `proveedor/modelo` va en el
+  nombre (`$low`, `$high`, `$max`); con los alias de Claude el harness no lo fija.
+- **El ejecutor no está**: es un agente del perfil, y su `model:` vive en el proyecto.
 
 ### El estado está en disco
 
@@ -851,7 +890,7 @@ Documentos de diseño:
 ```
 ├── harness/                  harness genérico → ~/.claude/ (Claude Code) o ~/.zcode/ (ZCode)
 │   ├── agents/               skeptic.md, auditor.md, reflector.md, curador.md, probador.md
-│   ├── commands/             los /comandos: /ticket-abrir, /fase…, /harness-setup, /harness-doctor
+│   ├── commands/             los /comandos: /ticket-abrir, /fase…, /harness-setup, /harness-ajustes, /harness-doctor
 │   ├── hooks/                check_rules.py (PostToolUse), gate_phase.py (Stop), cli.py, report.py,
 │   │                         guard_state.py (PreToolUse), human_mark.py (UserPromptSubmit) y
 │   │                         session_start.py (SessionStart), solo en Claude Code

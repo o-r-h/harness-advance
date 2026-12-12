@@ -5,6 +5,9 @@ ya se convenció de que el plan está bien; el auditor llega sin esa convicción
 
 ## Cómo invocar al auditor
 
+Pregunta con qué modelo va: `CLI modelo-agente auditor`. Si imprime uno y tu
+invocación admite `model`, pásaselo; si no imprime nada, invócalo sin `model`.
+
 Invoca al subagente `auditor` y pásale **solo rutas**:
 
 - `.harness/tickets/<id>/ticket.md`

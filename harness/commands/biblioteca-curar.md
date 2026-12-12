@@ -11,7 +11,8 @@ ticket ni una fase abiertos. Sus argumentos, si los hay: `$ARGUMENTS`
    python "$HOME/.claude/hooks/cli.py" senales-biblioteca --json
    ```
 
-2. Invoca al subagente `curador`. Pásale: las entradas de
+2. Invoca al subagente `curador`, con el modelo que diga `CLI modelo-agente curador`
+   (ese mismo `cli.py`; si no imprime nada, sin `model`). Pásale: las entradas de
    `.claude/biblioteca/entradas/` completas, `INDEX.md`, las de `rechazados/`,
    `.claude/biblioteca/curacion-rechazada.md` si existe, el JSON de señales del paso
    1, y los `.claude/agents/*.md` y `.claude/rules.json` del proyecto. **No le pases

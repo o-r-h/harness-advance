@@ -19,7 +19,8 @@ solo lectura y llamadas a la API.
 ### Prueba asistida
 
 Si `generar-prueba` contó pasos del probador, invoca al **subagente `probador`, con
-contexto aislado**. Dale la carpeta del intento, el `criterio_exito`, la URL, los
+contexto aislado** y con el modelo que diga `CLI modelo-agente probador` (si no imprime
+nada, sin `model`). Dale la carpeta del intento, el `criterio_exito`, la URL, los
 datos y el contenido de `.claude/prueba_asistida.json` (qué navegador, qué base y
 qué herramientas tiene prohibidas). **No le pases tu conversación con el ejecutor ni
 el veredicto del escéptico.** Deja `prueba_asistida.md`, `evidencia/` y

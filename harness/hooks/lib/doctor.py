@@ -14,7 +14,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import anfitrion, contracts, gitdiff, harness, prueba_asistida, state
+from . import ajustes, anfitrion, contracts, gitdiff, harness, prueba_asistida, state
 
 OK, AVISO, FALLA = "ok", "aviso", "falla"
 Linea = tuple[str, str, str]
@@ -267,7 +267,26 @@ def _proyecto(inicio: Path) -> list[Linea]:
         lineas.append((OK, ".harness/ está en .gitignore", "") if ignorado else
                       (AVISO, ".harness/ no está en .gitignore: el estado del ciclo "
                               "aparecería como cambio", "agrega la línea '.harness/'"))
-    return lineas + _prueba_asistida(raiz) + _fase_actual(raiz)
+    return lineas + _prueba_asistida(raiz) + _ajustes(raiz) + _fase_actual(raiz)
+
+
+def _ajustes(raiz: Path) -> list[Linea]:
+    """Los ajustes del proyecto, si los hay: sin archivo vale lo de siempre y no se dice."""
+    config, errores = ajustes.estado(raiz)
+    if errores:
+        return [(FALLA, f"{ajustes.ARCHIVO} inválido, así que no vale ningún ajuste: "
+                        f"{'; '.join(errores)}",
+                 "vuelve a lo de siempre con /harness-ajustes --restablecer y fíjalos de nuevo")]
+    if config is None:
+        return []
+    lineas: list[Linea] = [(OK, f"ajustes del proyecto: {', '.join(ajustes.cambiados(config))}",
+                            "")]
+    if config.get("modelos") and anfitrion.actual() == anfitrion.ZCODE:
+        lineas.append((AVISO, f"{ajustes.ARCHIVO} fija modelos por rol, y en ZCode cada "
+                              f"subagente toma el de su definición: no se aplican",
+                       "vuelve a desplegar con el modelo que quieras, o quítalos con "
+                       "/harness-ajustes <rol>=defecto"))
+    return lineas
 
 
 def _prueba_asistida(raiz: Path) -> list[Linea]:
