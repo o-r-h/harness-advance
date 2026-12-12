@@ -19,13 +19,22 @@ solo lectura y llamadas a la API.
 ### Prueba asistida
 
 Si `generar-prueba` contó pasos del probador, invoca al **subagente `probador`, con
-contexto aislado**. Dale la carpeta del intento, el `criterio_exito`, la URL, los
+contexto aislado** y con el modelo que diga `CLI modelo-agente probador` (si no imprime
+nada, sin `model`). Dale la carpeta del intento, el `criterio_exito`, la URL, los
 datos y el contenido de `.claude/prueba_asistida.json` (qué navegador, qué base y
 qué herramientas tiene prohibidas). **No le pases tu conversación con el ejecutor ni
-el veredicto del escéptico.** Deja `prueba_asistida.md` y `evidencia/` en el intento.
+el veredicto del escéptico.** Deja `prueba_asistida.md`, `evidencia/` y
+`probador_entrada.json` en el intento.
 
 - Si reporta `bloqueado: falta login`, pídele al humano que inicie sesión en la
   ventana del navegador automatizado y vuelve a invocarlo. No teclees
   credenciales tú tampoco.
-- Si algún paso `falla`, no corrijas ni reintentes: el humano decide si es
-  `/fase-fallo`.
+- Cuando termine, registra su resultado **tal cual**, sin corregirlo ni quitarle
+  pasos: `CLI record-probador --archivo <intento>/probador_entrada.json`. Si el CLI
+  lo rechaza, devuélvele el error al probador **una vez**.
+- Si el CLI dice que la fase volvió a `en_correccion`, el probador vio fallar un
+  paso: **no le muestres el guion al humano**. Vuelve al paso 2 del ciclo con el
+  `historial_fallos` completo, como tras un rechazo del escéptico. No gasta un
+  intento del plan, y el probador solo puede devolver la fase 2 veces.
+- Si dice que el probador ya llegó a su tope, o no hubo fallas, sigue al paso 7:
+  muéstrale al humano lo que imprimió el CLI. No corrijas ni reintentes por tu cuenta.

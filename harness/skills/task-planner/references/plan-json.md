@@ -44,6 +44,11 @@ Cómo llenar cada campo nuevo:
 - **`anclajes`**: los hallazgos de la Fase 0, con la misma etiqueta de confianza que
   usaste en el `.md` — `✅ Verificado` → `"verificado"`, `⚠️ Por confirmar` →
   `"por_confirmar"`. No inventes anclas: si no leíste el archivo, es `por_confirmar`.
+  `ref` es `archivo:línea` (o `archivo:desde-hasta`) con la ruta desde la raíz del
+  proyecto, sin texto después. El harness lo comprueba y rechaza el plan si hay un
+  anclaje `verificado` que no existe (el archivo no está, o no tiene esa línea).
+  Después un auditor que no vio tu análisis abre cada uno y mira si dice lo que el
+  plan supone.
 - **`criterio_exito`**: verificable, no aspiracional. "El campo se guarda y se relee"
   sirve; "el guardado funciona correctamente" no, porque nadie puede juzgarlo.
 - **`citas`**: las frases de `ticket.md` que esta fase cumple, copiadas tal cual
@@ -53,7 +58,9 @@ Cómo llenar cada campo nuevo:
   El harness rechaza el plan si una cita no aparece textual en `ticket.md`.
 - **`checks_deterministas`**: nombres de checks o de grupos declarados en el
   `rules.json` del perfil. **Léelo antes de escribirlos** — un nombre inexistente hace
-  fallar la validación del plan, no se ignora en silencio.
+  fallar la validación del plan, no se ignora en silencio. Los que el perfil lista en
+  `checks_obligatorios` corren en toda fase aunque no los pidas: aquí solo **agregas**
+  los que esta fase necesita además de esos; el plan no puede quitar ninguno.
 - **`prueba_manual.requerida`**: `false` solo si el cambio no tiene efecto observable
   en la aplicación (por ejemplo, únicamente documentación). En un proyecto sin build ni
   tests, casi todo cambio de código la requiere.

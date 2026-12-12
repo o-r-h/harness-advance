@@ -10,7 +10,7 @@ nombre. En ZCode van en cli/config.json, dentro de `hooks.events`, y como
 el hook hereda. Además deja `hooks.enabled` en true: ZCode trae los hooks
 apagados, y registrados sin eso no corre ninguno (08-12-2026).
 
-Fusiona dos entradas sin tocar nada más: ni hooks ajenos, ni otras claves, ni
+Fusiona sus entradas sin tocar nada más: ni hooks ajenos, ni otras claves, ni
 su orden, ni sus acentos. Nunca borra entradas. Un archivo roto no se escribe.
 """
 import argparse
@@ -27,10 +27,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "harness" / "hooks"))
 from lib.anfitrion import ANFITRIONES, CLAUDE, ZCODE, actual  # noqa: E402
 
-# (evento, matcher, archivo) de cada hook del harness.
+# (evento, matcher, archivo, anfitriones) de cada hook del harness. La guardia del
+# estado y la marca del humano van solo en Claude Code: en ZCode no se capturó qué
+# recibe un PreToolUse ni cómo se le niega una herramienta, y registrarlos a ciegas
+# podría dejar la sesión sin herramientas (docs/hook-payloads.md). El estado al
+# arrancar tampoco: no se capturó cómo le llega al modelo lo que imprime un
+# SessionStart de ZCode; allí se pide con el subcomando `estado`.
 TABLA = (
-    ("PostToolUse", "Edit|Write|MultiEdit", "check_rules.py"),
-    ("Stop", "", "gate_phase.py"),
+    ("PostToolUse", "Edit|Write|MultiEdit", "check_rules.py", ANFITRIONES),
+    ("Stop", "", "gate_phase.py", ANFITRIONES),
+    ("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell", "guard_state.py",
+     (CLAUDE,)),
+    ("UserPromptSubmit", "", "human_mark.py", (CLAUDE,)),
+    ("SessionStart", "", "session_start.py", (CLAUDE,)),
 )
 
 
@@ -84,7 +93,9 @@ def registrar(settings: dict, hooks_dir: str, anfitrion: str = CLAUDE,
         eventos = bloque.setdefault("events", {})
         if not isinstance(eventos, dict):
             raise ValueError('"hooks.events" debe ser un objeto JSON')
-    for evento, matcher, archivo in TABLA:
+    for evento, matcher, archivo, anfitriones in TABLA:
+        if anfitrion not in anfitriones:
+            continue
         nuevo = _hook(anfitrion, python, Path(hooks_dir) / archivo)
         lista = eventos.setdefault(evento, [])
         nuestras = [entrada for entrada in lista

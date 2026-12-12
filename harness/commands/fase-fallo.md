@@ -19,6 +19,7 @@ Después de registrarlo, mira el estado que imprimió el CLI:
 - Si la fase quedó en `escalado`, se agotaron los reintentos: **no arranques otro
   intento.** Sigue con "Cuando una fase escala" y después con "Al cerrar una fase"
   de la skill `ticket-loop` (`references/escalar-fase.md` y
-  `references/cerrar-fase.md`).
+  `references/cerrar-fase.md`). Reabrirla es decisión del humano, con
+  `/fase-reabrir`.
 - Si no, lee el `historial_fallos` de la fase y arranca el intento siguiente
   teniendo presente **todos** los fallos anteriores, no solo el último.

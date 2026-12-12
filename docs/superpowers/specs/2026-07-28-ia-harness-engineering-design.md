@@ -471,7 +471,7 @@ sustituye la prueba funcional en navegador.
 | Reglas del stack en cada archivo tocado | hook `PostToolUse` → `check_rules.py` | Sí |
 | No cerrar fase sin veredicto aprobado | hook `Stop` → `gate_phase.py` | Sí |
 | Límite de reintentos por fase | `fase_state.json`, contador escrito por script | Sí |
-| Escalamiento a humano al agotar reintentos | `estado: escalado` + bloqueo del hook `Stop` | Sí |
+| Escalamiento a humano al agotar reintentos | `estado: escalado`: el CLI no abre la fase, no corre sus checks ni la aprueba, y sus dependientes no arrancan, hasta que el humano la reabra con `reabrir-fase`. El hook `Stop` no bloquea aquí: el turno tiene que volver al humano | Sí |
 | Herramientas permitidas por fase | `herramientas_permitidas` + `permissions` en `settings.json` del proyecto | Parcial |
 | Contratos JSON bien formados | `validate_contracts.py` | Sí |
 | Sin dependencias nuevas | regla `no_new_deps` sobre `.vbproj` / `Web.config` | Sí |
@@ -609,9 +609,9 @@ siguientes, así que el desarrollador la revisa antes, igual que revisa la fase 
 | `plan.json` malformado o incompleto | `validate_contracts.py` lo rechaza con el campo faltante; el planner corrige. No se abre ninguna fase con un plan inválido |
 | Falta `ticket_context.json` | La skill lo pide antes de ejecutar. Sin él, `check_rules.py` no puede validar `[B]/[E]` y reporta `error` |
 | No existe perfil en el proyecto | Los hooks salen con código 0 en silencio. El harness no estorba en repos no adoptados |
-| Un check crashea | Se registra como `resultado: "error_check"` con el traceback; **no** bloquea la fase (un bug del harness no debe parecer un bug del código) y queda visible en `harness report` |
+| Un check crashea | Se registra como `resultado: "error_check"` con el traceback; no gasta intento (un bug del harness no debe parecer un bug del código), pero tampoco es un "ok": `checks.json` sale `no_verificado`, la fase no avanza y solo el humano puede aceptar seguir sin esa verificación, con su motivo |
 | El escéptico devuelve JSON inválido | Se le reintenta una vez con el error; si falla de nuevo, se escala a humano |
-| Reintentos agotados | `estado: escalado`; el hook `Stop` bloquea el avance hasta intervención humana |
+| Reintentos agotados | `estado: escalado`; el CLI bloquea el avance (otro intento, la aprobación, las fases dependientes) hasta que el humano la reabra con `/fase-reabrir <motivo>`. El hook `Stop` deja terminar el turno: bloquearlo ahí sería un bucle |
 | El humano no ejecuta la prueba manual | La fase queda en `esperando_humano` indefinidamente. No hay timeout: nada se aprueba por omisión |
 
 ## 13. Estrategia de pruebas del propio harness

@@ -157,6 +157,24 @@ class TestAgregar(Base):
         self.assertEqual(self.datos["fases"]["pausas_por_fase"], {})
         self.assertNotIn("Pausas:", report.render(self.datos))
 
+    def test_reaperturas_por_fase(self):
+        # Una fase que escaló y el humano reabrió ya no figura como escalada: sin esta
+        # línea, el reporte no diría que necesitó ese rescate.
+        estado = _fase_state("fase_1", "aprobada", 4, 4, [("check", "a"), ("check", "b"),
+                                                          ("check", "c")])
+        estado["reaperturas"] = [{"fecha": "11-12-2026", "motivo": "criterio mal leído",
+                                  "intentos": 1, "intento": 4}]
+        harness.write_json(harness.fase_dir(self.root, "T", "fase_1") / "fase_state.json",
+                           estado)
+        datos = report.agregar(self.root)
+        self.assertEqual(datos["fases"]["reaperturas_por_fase"], {"T/fase_1": 1})
+        self.assertIn(f"Reabiertas tras escalar: T/fase_1 {report._veces(1)}",
+                      report.render(datos))
+
+    def test_sin_reaperturas_no_hay_linea(self):
+        self.assertEqual(self.datos["fases"]["reaperturas_por_fase"], {})
+        self.assertNotIn("Reabiertas", report.render(self.datos))
+
     def test_serializable_y_sin_ilegibles(self):
         json.dumps(self.datos)
         self.assertEqual(self.datos["ilegibles"], [])

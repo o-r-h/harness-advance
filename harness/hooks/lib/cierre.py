@@ -47,6 +47,8 @@ def _quien(fallo: dict, intento: dict) -> str:
         juicio = intento["veredicto"].get("juicio_esceptico")
         modelo = juicio.get("modelo") if isinstance(juicio, dict) else None
         return "escéptico" + (f" ({modelo})" if modelo else "")
+    if origen == "probador":
+        return "probador, en la prueba asistida"
     if origen == "humano":
         prueba = intento["veredicto"].get("prueba_manual")
         paso = prueba.get("fallo_en_paso") if isinstance(prueba, dict) else None
@@ -174,6 +176,9 @@ def datos(project_root: Path, ticket_id: str, fase_id: str) -> dict:
         "intento_actual": estado.get("intento_actual"),
         "max_reintentos": estado.get("max_reintentos"),
         "pausas": len(estado.get("pausas") or []),
+        "reaperturas": [{"intento": r.get("intento"),
+                         "motivo": _una_linea(r.get("motivo", ""))}
+                        for r in estado.get("reaperturas") or [] if isinstance(r, dict)],
         "encontrado": encontrado, "corregido": corregido, "aprendido": aprendido,
         "hallazgos_registrados": bool(hallazgos),
         "piezas_por_intento": fotos,
@@ -257,11 +262,15 @@ def render(d: dict) -> str:
     titulo = f" — {d['titulo']}" if d["titulo"] else ""
     estado = d["estado"] if d["cerrada"] else f"{d['estado']} (fase sin cerrar)"
     pausas = f" · {d['pausas']} pausa(s)" if d["pausas"] else ""
+    reaperturas = f" · {len(d['reaperturas'])} reapertura(s)" if d["reaperturas"] else ""
     lineas = [f"# Cierre — {d['ticket_id']} / {d['fase_id']}{titulo}", "",
               f"Estado: **{estado}** · intento {d['intento_actual']} de "
-              f"{d['max_reintentos']}{pausas}", "",
-              "Hoja derivada: la rearma el CLI desde el estado de la fase. No se edita.", "",
-              "## Encontrado", ""]
+              f"{d['max_reintentos']}{pausas}{reaperturas}", ""]
+    if d["reaperturas"]:
+        lineas += [f"- Reabierta por el humano para el intento {r['intento']}: {r['motivo']}"
+                   for r in d["reaperturas"]] + [""]
+    lineas += ["Hoja derivada: la rearma el CLI desde el estado de la fase. No se edita.", "",
+               "## Encontrado", ""]
     if d["encontrado"]:
         lineas += ["| Intento | Quién lo atrapó | Qué |", "|---|---|---|"]
         lineas += [f"| {e['intento']} | {e['quien']} | {e['que'].replace('|', '/')} |"

@@ -82,6 +82,57 @@ class TestInstalacionSana(ConProyecto):
         self.assertEqual(self.nivel_de(resultado.stdout, "desde la fuente"), "ok")
 
 
+class TestGuardiaDelEstado(ConProyecto):
+    def registrar_guardia(self) -> None:
+        hooks = RAIZ / "harness" / "hooks"
+        datos = json.loads(self.settings.read_text(encoding="utf-8"))
+        datos["hooks"]["PreToolUse"] = [{"matcher": "Edit|Bash", "hooks": [
+            {"type": "command", "command": f'python "{hooks / "guard_state.py"}"'}]}]
+        datos["hooks"]["UserPromptSubmit"] = [{"hooks": [
+            {"type": "command", "command": f'python "{hooks / "human_mark.py"}"'}]}]
+        self.settings.write_text(json.dumps(datos), encoding="utf-8")
+
+    def test_sin_la_guardia_avisa_que_esas_garantias_son_solo_de_prompt(self):
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 0, resultado.stdout)
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook PreToolUse"), "aviso")
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook UserPromptSubmit"), "aviso")
+        self.assertIn("solo por el prompt", resultado.stdout)
+
+    def test_con_la_guardia_registrada_esta_bien(self):
+        self.registrar_guardia()
+        resultado = self.doctor()
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook PreToolUse"), "ok")
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook UserPromptSubmit"), "ok")
+
+    def test_la_guardia_sin_la_marca_es_falla(self):
+        # Con la guardia sola, ninguna decisión del humano podría correr nunca.
+        self.registrar_guardia()
+        datos = json.loads(self.settings.read_text(encoding="utf-8"))
+        del datos["hooks"]["UserPromptSubmit"]
+        self.settings.write_text(json.dumps(datos), encoding="utf-8")
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 1)
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook UserPromptSubmit"), "falla")
+
+
+class TestEstadoAlArrancar(ConProyecto):
+    def test_sin_el_hook_de_arranque_avisa_y_dice_como_pedir_el_estado(self):
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 0, resultado.stdout)
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook SessionStart"), "aviso")
+        self.assertIn("estado", resultado.stdout)
+
+    def test_con_el_hook_de_arranque_registrado_esta_bien(self):
+        hooks = RAIZ / "harness" / "hooks"
+        datos = json.loads(self.settings.read_text(encoding="utf-8"))
+        datos["hooks"]["SessionStart"] = [{"matcher": "", "hooks": [
+            {"type": "command", "command": f'python "{hooks / "session_start.py"}"'}]}]
+        self.settings.write_text(json.dumps(datos), encoding="utf-8")
+        resultado = self.doctor()
+        self.assertEqual(self.nivel_de(resultado.stdout, "hook SessionStart"), "ok")
+
+
 class TestProblemas(ConProyecto):
     def test_un_hook_sin_registrar_es_falla_con_remedio(self):
         self.settings.write_text(json.dumps({"hooks": {}}), encoding="utf-8")
@@ -110,6 +161,29 @@ class TestProblemas(ConProyecto):
         resultado = self.doctor()
         self.assertEqual(resultado.returncode, 1)
         self.assertEqual(self.nivel_de(resultado.stdout, "sin archivo: build"), "falla")
+
+    def test_un_check_obligatorio_que_no_existe_es_falla(self):
+        harness.write_json(self.root / ".claude" / "rules.json",
+                           {"perfil": "p", "checks_obligatorios": ["no_existe"]})
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 1)
+        self.assertEqual(self.nivel_de(resultado.stdout, "checks_obligatorios"), "falla")
+        self.assertIn("no_existe", resultado.stdout)
+
+    def test_un_perfil_sin_checks_obligatorios_es_aviso(self):
+        # Sin ellos, qué se verifica en cada fase lo decide solo el plan.
+        harness.write_json(self.root / ".claude" / "rules.json", {"perfil": "p"})
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 0, resultado.stdout)
+        self.assertEqual(self.nivel_de(resultado.stdout, "checks_obligatorios"), "aviso")
+
+    def test_los_checks_obligatorios_que_existen_se_listan(self):
+        harness.write_json(self.root / ".claude" / "rules.json", {
+            "perfil": "p", "checks_obligatorios": ["reglas"], "grupos": {"reglas": ["r1"]},
+            "prohibido": [{"id": "r1", "archivos": [".js"], "patron": "x"}]})
+        resultado = self.doctor()
+        self.assertEqual(self.nivel_de(resultado.stdout, "checks obligatorios en toda fase"),
+                         "ok")
 
     def test_rules_json_roto_es_falla(self):
         (self.root / ".claude" / "rules.json").write_text("{ roto", encoding="utf-8")
@@ -155,6 +229,7 @@ class TestProblemas(ConProyecto):
         correr("open-ticket", "--project", str(self.root), "--ticket-id", "T-1",
                "--nroticket", "1", "--desarrollador", "DEV", "--fecha", "01-01-2026",
                "--perfil", "p")
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         self.assertIn("T-1/fase_1: en_ejecucion, intento 1/3", self.doctor().stdout)
 
@@ -187,11 +262,24 @@ class TestEnZCode(ConProyecto):
     def _guardar(self, datos: dict) -> None:
         self.config.write_text(json.dumps(datos), encoding="utf-8")
 
+    def _reemplazar(self, ruta: str, nueva: str) -> None:
+        """Cambia una ruta en la configuración. Dentro del JSON va escapada: en Windows
+        las barras invertidas están duplicadas, y buscar la ruta tal cual no la halla."""
+        texto = self.config.read_text(encoding="utf-8")
+        escapada = json.dumps(ruta)[1:-1]
+        self.assertIn(escapada, texto)
+        self.config.write_text(texto.replace(escapada, nueva), encoding="utf-8")
+
     def test_hooks_activados_y_registrados_estan_bien(self):
         resultado = self.doctor()
         self.assertEqual(resultado.returncode, 0, resultado.stdout + resultado.stderr)
         self.assertEqual(self.nivel_de(resultado.stdout, "hook PostToolUse"), "ok")
         self.assertEqual(self.nivel_de(resultado.stdout, "hook Stop"), "ok")
+
+    def test_avisa_que_en_zcode_no_hay_guardia_del_estado(self):
+        resultado = self.doctor()
+        self.assertEqual(self.nivel_de(resultado.stdout, "guardia del estado"), "aviso")
+        self.assertIn("solo por el prompt", resultado.stdout)
 
     def test_sin_los_hooks_activados_es_falla(self):
         # Con `enabled` en falso ZCode no ejecuta ningún hook, aunque estén registrados.
@@ -212,16 +300,14 @@ class TestEnZCode(ConProyecto):
 
     def test_un_script_que_no_existe_es_falla(self):
         # La carpeta de arriba es la que cambia: el hook sigue siendo nuestro.
-        texto = self.config.read_text(encoding="utf-8")
-        self.config.write_text(texto.replace(str(RAIZ), "/no/existe"), encoding="utf-8")
+        self._reemplazar(str(RAIZ), "/no/existe")
         resultado = self.doctor()
         self.assertEqual(resultado.returncode, 1)
         self.assertEqual(self.nivel_de(resultado.stdout, "hook PostToolUse"), "falla")
         self.assertIn("que no existe", resultado.stdout)
 
     def test_un_interprete_que_no_existe_es_falla(self):
-        texto = self.config.read_text(encoding="utf-8").replace(sys.executable, "/no/existe")
-        self.config.write_text(texto, encoding="utf-8")
+        self._reemplazar(sys.executable, "/no/existe")
         resultado = self.doctor()
         self.assertEqual(resultado.returncode, 1)
         self.assertIn("intérprete", resultado.stdout)
@@ -338,9 +424,10 @@ class TestContraLaFuenteEnZCode(unittest.TestCase):
             (base / "skills" / "ticket-loop").mkdir(parents=True)
         (self.fuente / "harness" / "skills" / "ticket-loop" / "SKILL.md").write_text(
             f"corre {anfitrion.LITERAL_CLI} doctor\n", encoding="utf-8")
+        # Con el nombre de intérprete de este sistema, que es con el que se despliega.
+        instalado = anfitrion.invocacion_del_cli("zcode", anfitrion.interprete_para_textos())
         (self.instalado / "skills" / "ticket-loop" / "SKILL.md").write_text(
-            f"corre {anfitrion.invocacion_del_cli('zcode', 'python3')} doctor\n",
-            encoding="utf-8")
+            f"corre {instalado} doctor\n", encoding="utf-8")
         (nivel, _, _), = self.comparar()
         self.assertEqual(nivel, doctor.OK)
 

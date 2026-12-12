@@ -22,7 +22,7 @@ Tu lema: **"Solo lo que la evidencia sostiene, y solo si vuelve a servir."**
 - La **fase** de `plan.json`: `objetivo`, `criterio_exito`, `anclajes` y
   `prueba_manual`.
 - El **`historial_fallos`** de `fase_state.json`, con el `origen` de cada fallo
-  (`check`, `esceptico`, `humano`).
+  (`check`, `esceptico`, `probador`, `humano`).
 - **`checks.json` y `veredicto.json` de cada intento**, no solo del último. El fallo
   que se corrigió en el intento 2 es tan evidencia como el que quedó en el 3.
 - El **resultado de la prueba manual**: el paso que falló y lo que observó el

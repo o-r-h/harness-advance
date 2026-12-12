@@ -15,11 +15,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import (anfitrion, biblioteca, checks, cierre as lib_cierre, contracts,
+from lib import (ajustes, anfitrion, biblioteca, checks, cierre as lib_cierre, contracts,
                  curacion as lib_curacion, doctor, gitdiff,
                  hallazgos as lib_hallazgos,  # noqa: E402
-                 harness, piezas as lib_piezas, plugins, prueba_asistida, prueba_manual,
-                 senales, state, verificacion)
+                 harness, piezas as lib_piezas, plan_aprobado, plugins, prueba_asistida,
+                 anclajes, auditoria_plan,
+                 prueba_manual,
+                 senales, situacion, state, verificacion)
 import report  # noqa: E402
 
 VALIDADORES = {
@@ -155,16 +157,12 @@ def cmd_open_fase(args) -> int:
                       f"con /fase-pausa o ciérrala antes de abrir '{args.fase}'")
 
     ruta_plan = harness.ticket_dir(raiz, ticket_id) / "plan.json"
-    if not ruta_plan.is_file():
-        return _error(f"falta {ruta_plan}: el planner debe emitir plan.json "
-                      f"antes de abrir una fase")
-    plan = harness.read_json(ruta_plan)
-    con_perfil = harness.find_project_root(raiz) is not None
-    reglas = harness.load_rules(raiz) if con_perfil else None
-    agentes = harness.list_agents(raiz) if con_perfil else None
-    errores = contracts.validate_plan(plan, reglas, agentes, _requerimiento(ruta_plan))
-    if errores:
-        return _error("plan.json inválido: " + "; ".join(errores))
+    plan, _, error = _plan_del_ticket(raiz, ticket_id)
+    if plan is None:
+        return _error(error)
+    sin_aprobar = _plan_sin_aprobar(raiz, ticket_id, plan)
+    if sin_aprobar:
+        return _error(sin_aprobar)
 
     fase = next((f for f in plan["fases"] if f["id"] == args.fase), None)
     if fase is None:
@@ -178,6 +176,10 @@ def cmd_open_fase(args) -> int:
                           f"que está en estado '{actual}' y no 'aprobada'")
 
     existente = state.leer_fase(raiz, ticket_id, fase["id"])
+    if existente is not None and existente["estado"] == "escalado":
+        return _error(f"la fase '{fase['id']}' está escalada (agotó sus "
+                      f"{existente['max_reintentos']} intentos): no corre otro intento "
+                      f"hasta que el humano la reabra con /fase-reabrir <motivo>")
     if existente is not None and existente["estado"] == "pausada":
         estado = state.reanudar_fase(raiz, ticket_id, fase["id"])
         resumen = f"reanudada en estado '{estado['estado']}'"
@@ -189,6 +191,9 @@ def cmd_open_fase(args) -> int:
     base = _guardar_base(raiz, harness.fase_dir(raiz, ticket_id, fase["id"]))
     print(f"Fase {fase['id']} {resumen}, "
           f"intento {estado['intento_actual']}/{estado['max_reintentos']}")
+    reapertura = (estado.get("reaperturas") or [None])[-1]
+    if reapertura and reapertura["intento"] == estado["intento_actual"]:
+        print(f"Reabierta por el humano para este intento: {reapertura['motivo']}")
     if base.get("commit"):
         print(f"Base del cambio: {base['commit']} (el diff de la fase lo escribe "
               f"'run-checks' en {ARCHIVO_DIFF})")
@@ -200,6 +205,177 @@ def cmd_open_fase(args) -> int:
     if (ruta_plan.parent / "ticket.md").is_file():
         print(f"Requerimiento: {ruta_plan.parent / 'ticket.md'} (se pasa la ruta, "
               f"no un resumen)")
+    return 0
+
+
+def _plan_del_ticket(raiz: Path, ticket_id: str) -> tuple[dict | None, dict | None, str]:
+    """(plan, reglas, error): el plan.json del ticket, ya validado contra su contrato,
+    el perfil y `ticket.md`. Con error, el plan es None."""
+    ruta_plan = harness.ticket_dir(raiz, ticket_id) / "plan.json"
+    if not ruta_plan.is_file():
+        return None, None, (f"falta {ruta_plan}: el planner debe emitir plan.json "
+                            f"antes de abrir una fase")
+    plan = harness.read_json(ruta_plan)
+    con_perfil = harness.find_project_root(raiz) is not None
+    reglas = harness.load_rules(raiz) if con_perfil else None
+    agentes = harness.list_agents(raiz) if con_perfil else None
+    errores = contracts.validate_plan(plan, reglas, agentes, _requerimiento(ruta_plan))
+    if errores:
+        return None, reglas, "plan.json inválido: " + "; ".join(errores)
+    return plan, reglas, ""
+
+
+def _plan_sin_aprobar(raiz: Path, ticket_id: str, plan: dict | None = None) -> str:
+    """"" si el plan vigente es el que aprobó el humano; si no, por qué no vale.
+
+    El plan decide qué se verifica en cada fase y si lleva prueba manual: si pudiera
+    cambiar a mitad del ticket, la verificación la fijaría quien es verificado."""
+    carpeta = harness.ticket_dir(raiz, ticket_id)
+    if plan is None:
+        plan = harness.read_json(carpeta / "plan.json")
+    situacion = plan_aprobado.estado(carpeta, plan)
+    if situacion == plan_aprobado.SIN_APROBAR:
+        return (f"el plan de '{ticket_id}' no está aprobado: ninguna fase se abre hasta "
+                f"que el humano lo revise (plan.md y 'resumen-plan') y lo apruebe con "
+                f"/plan-ok")
+    if situacion == plan_aprobado.CAMBIADO:
+        return ("plan.json cambió después de que el humano lo aprobó: lo que se "
+                "ejecutaría ya no es lo que revisó. El humano lo revisa y lo aprueba de "
+                "nuevo con /plan-ok, o plan.json vuelve a como estaba. No se gastó "
+                "ningún intento")
+    return ""
+
+
+def _anclajes_rotos(raiz: Path, ticket_id: str, plan: dict) -> list[str]:
+    """Los anclajes `verificado` que no existen, sin contar las fases ya abiertas."""
+    abiertas = {f["id"] for f in plan["fases"]
+                if state.leer_fase(raiz, ticket_id, f["id"]) is not None}
+    return anclajes.rotos(plan, raiz, omitir=abiertas)
+
+
+def _sin_anclaje(rotos: list[str]) -> str:
+    return ("; ".join(rotos) + ". 'verificado' es lo que se leyó en el código: corrige "
+            "la referencia (archivo:línea, desde la raíz del proyecto) o márcalo "
+            "'por_confirmar'")
+
+
+def _imprimir_resumen(raiz: Path, ticket_id: str, plan: dict, reglas: dict | None) -> None:
+    carpeta = harness.ticket_dir(raiz, ticket_id)
+    print(f"Plan de {ticket_id}: {len(plan['fases'])} fase(s)")
+    print("\n".join(plan_aprobado.resumen(plan, reglas,
+                                          _anclajes_rotos(raiz, ticket_id, plan))))
+    print("\n".join(auditoria_plan.lineas(
+        carpeta, plan, ajustes.limite(raiz, "rondas_auditoria"))))
+
+
+def _plan_activo(args) -> tuple[Path, str, dict, dict | None] | str:
+    """(raíz, ticket, plan, reglas) del ticket activo con su plan válido, o el error."""
+    raiz = resolver_proyecto(args.project)
+    activo = _leer_ticket_activo(raiz)
+    if activo is None:
+        return "no hay ticket activo: corre primero 'open-ticket'"
+    plan, reglas, error = _plan_del_ticket(raiz, activo[0])
+    return error if plan is None else (raiz, activo[0], plan, reglas)
+
+
+def cmd_resumen_plan(args) -> int:
+    """Solo lectura: lo que el plan decide en cada fase y si está aprobado."""
+    activo = _plan_activo(args)
+    if isinstance(activo, str):
+        return _error(activo)
+    raiz, ticket_id, plan, reglas = activo
+    carpeta = harness.ticket_dir(raiz, ticket_id)
+    _imprimir_resumen(raiz, ticket_id, plan, reglas)
+    situacion = plan_aprobado.estado(carpeta, plan)
+    fecha = plan_aprobado.fecha_de_la_ultima(carpeta)
+    if situacion == plan_aprobado.APROBADO:
+        print(f"Plan aprobado el {fecha}.")
+    elif situacion == plan_aprobado.CAMBIADO:
+        print(f"El plan cambió después de la aprobación del {fecha}: no vale hasta que "
+              f"el humano lo apruebe de nuevo con /plan-ok.")
+    else:
+        print("Plan sin aprobar: el humano lo aprueba con /plan-ok.")
+    return 0
+
+
+def cmd_aprobar_plan(args) -> int:
+    activo = _plan_activo(args)
+    if isinstance(activo, str):
+        return _error(activo)
+    raiz, ticket_id, plan, reglas = activo
+    carpeta = harness.ticket_dir(raiz, ticket_id)
+    if plan_aprobado.estado(carpeta, plan) == plan_aprobado.APROBADO:
+        _imprimir_resumen(raiz, ticket_id, plan, reglas)
+        print(f"El plan de {ticket_id} ya estaba aprobado, sin cambios desde entonces.")
+        return 0
+
+    motivo = (args.sin_auditar or "").strip()
+    if args.sin_auditar is not None and not motivo:
+        return _error("--sin-auditar exige el motivo: queda anotado en la aprobación")
+    rotos = _anclajes_rotos(raiz, ticket_id, plan)
+    if rotos:
+        return _error("el plan no se aprueba con anclajes inventados: " + _sin_anclaje(rotos))
+    auditoria = auditoria_plan.situacion(carpeta, plan)
+    if auditoria == auditoria_plan.SIN_AUDITAR and not motivo:
+        return _error("este plan no pasó por el auditor: nadie más que quien lo escribió "
+                      "lo revisó. Se audita con el subagente 'auditor' y 'record-auditoria'; "
+                      "si el humano decide aprobarlo así, lo dice él: /plan-ok sin-auditar "
+                      "<motivo>")
+
+    anotado = {"auditoria": auditoria,
+               "rondas_auditoria": len(auditoria_plan.rondas(carpeta))}
+    if auditoria == auditoria_plan.SIN_AUDITAR:
+        anotado["sin_auditar_motivo"] = motivo
+    plan_aprobado.aprobar(carpeta, plan, _hoy(), **anotado)
+    _imprimir_resumen(raiz, ticket_id, plan, reglas)
+    print(f"Plan de {ticket_id} aprobado. Queda congelado: si plan.json cambia, hay "
+          f"que aprobarlo de nuevo. Ya se puede abrir una fase con /fase fase_N.")
+    return 0
+
+
+def cmd_record_auditoria(args) -> int:
+    """Registra lo que dijo el auditor del plan tal como está. El ir y venir con el
+    planner tiene tope: al llegar, lo que quede sin resolver lo decide el humano."""
+    activo = _plan_activo(args)
+    if isinstance(activo, str):
+        return _error(activo)
+    raiz, ticket_id, plan, _ = activo
+    carpeta = harness.ticket_dir(raiz, ticket_id)
+    datos = harness.read_json(Path(args.archivo))
+    errores = contracts.validate_auditoria_plan(datos, plan)
+    if errores:
+        return _error("auditoria_plan inválido: " + "; ".join(errores))
+    if datos["ticket_id"] != ticket_id:
+        return _error(f"la auditoría es del ticket '{datos['ticket_id']}' y el ticket "
+                      f"activo es '{ticket_id}'")
+    previa = auditoria_plan.de_este_plan(carpeta, plan)
+    if previa is not None:
+        return _error(f"este plan ya se auditó (ronda {previa.get('ronda', '?')}): el "
+                      f"mismo plan no se audita dos veces. Si tiene objeciones, se "
+                      f"corrige el plan o las decide el humano")
+    tope = ajustes.limite(raiz, "rondas_auditoria")
+    if auditoria_plan.en_este_ciclo(carpeta) >= tope:
+        return _error(f"tope de {tope} rondas de auditoría alcanzado: el plan ya no "
+                      f"vuelve al auditor. Lo decide el humano, con 'resumen-plan' "
+                      f"delante")
+
+    ronda = auditoria_plan.registrar(carpeta, plan, datos, _hoy())
+    cabecera = f"Auditoría del plan, ronda {ronda['ronda']} de {tope}"
+    if ronda["aprobado"]:
+        print(f"{cabecera}: sin objeciones. Muéstrale el plan al humano con "
+              f"'resumen-plan'; lo aprueba él.")
+        return 0
+    cuantas = len(ronda["objeciones"])
+    print(f"{cabecera}: {cuantas} objeci{'ón' if cuantas == 1 else 'ones'}:")
+    print("\n".join(auditoria_plan.lineas_de_objeciones(ronda)))
+    faltan = tope - ronda["ronda"]
+    if faltan:
+        print(f"Corrige el plan solo en lo que señalan, valídalo y audítalo de nuevo "
+              f"(quedan {faltan} ronda{'' if faltan == 1 else 's'}). Una objeción que no "
+              f"compartes no se discute con el auditor: se la dejas al humano.")
+    else:
+        print("Tope de rondas alcanzado: no corrijas más ni vuelvas a auditar. Las "
+              "objeciones van al humano tal cual, con 'resumen-plan'; decide él.")
     return 0
 
 
@@ -227,6 +403,10 @@ def cmd_validate(args) -> int:
         reglas = harness.load_rules(raiz) if con_perfil else None
         agentes = harness.list_agents(raiz) if con_perfil else None
         errores = validador(datos, reglas, agentes, _requerimiento(Path(args.archivo)))
+        if not errores:
+            rotos = _anclajes_rotos(raiz, datos["ticket_id"], datos)
+            if rotos:
+                errores = [_sin_anclaje(rotos)]
     else:
         errores = validador(datos)
     if errores:
@@ -267,11 +447,49 @@ def cmd_pausar_fase(args) -> int:
     return 0
 
 
+def cmd_reabrir_fase(args) -> int:
+    raiz = resolver_proyecto(args.project)
+    activo = _leer_ticket_activo(raiz)
+    if activo is None:
+        return _error("no hay ticket activo: corre primero 'open-ticket'")
+    ticket_id, _ = activo
+    fase_id = args.fase or (harness.read_current(raiz) or {}).get("fase_id")
+    if not fase_id:
+        return _error("no hay fase activa: di cuál reabrir con --fase fase_N")
+
+    corriendo = _fase_corriendo(raiz)
+    if corriendo and corriendo[1] != fase_id:
+        return _error(f"la fase '{corriendo[1]}' está en estado '{corriendo[2]}': pausala "
+                      f"con /fase-pausa o ciérrala antes de reabrir '{fase_id}'")
+    plan, _, error = _plan_del_ticket(raiz, ticket_id)
+    if plan is None:
+        return _error(error)
+    sin_aprobar = _plan_sin_aprobar(raiz, ticket_id, plan)
+    if sin_aprobar:
+        return _error(sin_aprobar)
+    if not any(f["id"] == fase_id for f in plan["fases"]):
+        return _error(f"la fase '{fase_id}' no existe en plan.json")
+
+    estado = state.reabrir_fase(raiz, ticket_id, fase_id, args.motivo or "", _hoy(),
+                                args.intentos)
+    harness.write_current(raiz, ticket_id, fase_id)
+    state.marcar_fase_actual(raiz, ticket_id, fase_id)
+    _actualizar_cierre(raiz, ticket_id, fase_id, solo_cerrada=False)
+    dados = estado["reaperturas"][-1]["intentos"]
+    print(f"Fase {fase_id} reabierta en estado '{estado['estado']}', intento "
+          f"{estado['intento_actual']}/{estado['max_reintentos']} "
+          f"({dados} intento(s) más)")
+    print(f"Motivo: {estado['reaperturas'][-1]['motivo']}")
+    print(f"Para retomarla: /fase {fase_id} (ticket {ticket_id})")
+    return 0
+
+
 # Lo que el harness escribe en el proyecto mientras una fase está abierta: no es
 # parte del cambio de la fase, así que no mueve la huella.
 FUERA_DE_LA_HUELLA = (".harness/", ".claude/biblioteca/",
                       f".claude/{lib_piezas.ARCHIVO}",
                       f".claude/{prueba_asistida.ARCHIVO}",
+                      f".claude/{ajustes.ARCHIVO}",
                       f".claude/agents/{prueba_asistida.AGENTE}")
 
 
@@ -362,6 +580,75 @@ def _cambio_desde_los_checks(raiz: Path, carpeta: Path) -> str:
     return ", ".join(cambios[:8]) + (f" y {len(cambios) - 8} más" if len(cambios) > 8 else "")
 
 
+# Cuántas veces puede el ejecutor correr los checks sin entregar, por intento. Con tope:
+# sin él, un fallo de check nunca costaría nada y el ciclo no tendría dónde parar. El
+# tope es `ensayos` en los ajustes del proyecto; sin ajustes, contracts.MAX_ENSAYOS.
+ARCHIVO_ENSAYO = contracts.ARCHIVO_ENSAYO
+
+
+def _bloqueantes_de(archivo: Path) -> set[str]:
+    """Los ids de los checks que fallaron con severidad 'error' en ese checks.json."""
+    try:
+        datos = harness.read_json(archivo) if archivo.is_file() else {}
+    except (OSError, ValueError):
+        return set()
+    checks_previos = datos.get("checks") if isinstance(datos, dict) else None
+    return {str(c.get("id")) for c in checks_previos or []
+            if isinstance(c, dict) and c.get("resultado") == "fallo"
+            and c.get("severidad") == "error"}
+
+
+def _fallaron_en_la_entrega_anterior(raiz: Path, ticket_id: str, estado: dict) -> set[str]:
+    """Los checks que hicieron fallar la entrega del intento anterior.
+
+    Es con lo que se compara la regla de parada. Una reapertura corta la cuenta: el
+    intento que abrió el humano no repite nada."""
+    intento = estado["intento_actual"]
+    reapertura = (estado.get("reaperturas") or [None])[-1]
+    if intento < 2 or (reapertura and reapertura.get("intento") == intento):
+        return set()
+    return _bloqueantes_de(
+        harness.intento_dir(raiz, ticket_id, estado["fase_id"], intento - 1) / "checks.json")
+
+
+def _ensayos_hechos(destino: Path) -> int:
+    try:
+        numero = harness.read_json(destino / ARCHIVO_ENSAYO).get("numero")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return numero if isinstance(numero, int) and not isinstance(numero, bool) else 0
+
+
+def _cerrar_ensayo(destino: Path, resultado: dict, numero: int, tope: int,
+                   bloqueantes: list[dict], sin_correr: list[dict],
+                   ya_fallaron: set[str]) -> int:
+    """Un ensayo dice lo mismo que diría la entrega y no mueve nada: ni el intento, ni
+    el estado de la fase, ni el `checks.json` que juzga el escéptico."""
+    harness.write_json(destino / ARCHIVO_ENSAYO, {**resultado, "numero": numero})
+    print(f"ENSAYO {numero}/{tope}: {resultado['resultado']} — {len(bloqueantes)} "
+          f"error(es) bloqueante(s); no se gastó intento ni se entregó la fase → "
+          f"{destino / ARCHIVO_ENSAYO}")
+    for h in (bloqueantes + sin_correr)[:20]:
+        detalle = (str(h.get("detalle") or "").strip().splitlines() or ["?"])[-1]
+        marca = " (no pudo correr)" if h.get("resultado") == "error_check" else ""
+        print(f"  - {h['id']}{marca}: {detalle}")
+    repetidos = sorted(ya_fallaron & {h["id"] for h in bloqueantes})
+    if repetidos:
+        print(f"Aviso: {', '.join(repetidos)} ya falló en el intento anterior. Si vuelve a "
+              f"fallar al entregar, la fase escala aunque queden intentos.")
+    quedan = tope - numero
+    if bloqueantes:
+        print(f"Corrige y vuelve a ensayar ({quedan} ensayo(s) más en este intento), o "
+              f"entrega con 'run-checks'.")
+        return 1
+    if sin_correr:
+        print("Hay checks que no pudieron correr: al entregar con 'run-checks' la fase "
+              "no avanza hasta que corran o el humano acepte seguir sin ellos.")
+        return 3
+    print("Limpio. Entrega con 'run-checks'.")
+    return 0
+
+
 def cmd_run_checks(args) -> int:
     raiz = resolver_proyecto(args.project)
     activa = _fase_activa(raiz)
@@ -371,12 +658,32 @@ def cmd_run_checks(args) -> int:
     if estado["estado"] not in EN_CICLO:
         return _error(f"la fase '{fase['id']}' está en estado '{estado['estado']}': los "
                       f"checks se corren mientras la fase está en ejecución o en corrección")
+    ensayo = bool(getattr(args, "ensayo", False))
+    destino = harness.intento_dir(raiz, ticket_id, fase["id"], estado["intento_actual"])
+    if ensayo:
+        if (args.aceptar_sin_verificar or "").strip():
+            return _error("--ensayo no entrega la fase: --aceptar-sin-verificar solo vale "
+                          "al entregar con 'run-checks'")
+        if estado["estado"] == "en_verificacion":
+            return _error(f"la fase '{fase['id']}' está en estado 'en_verificacion': ya se "
+                          f"entregó; se ensaya mientras se ejecuta o se corrige")
+        if _ensayos_hechos(destino) >= ajustes.limite(raiz, "ensayos"):
+            return _error(f"ya van {_ensayos_hechos(destino)} ensayos en el intento "
+                          f"{estado['intento_actual']}: el siguiente paso es entregar con "
+                          f"'run-checks', que sí cuenta")
+    sin_aprobar = _plan_sin_aprobar(raiz, ticket_id)
+    if sin_aprobar:
+        return _error(sin_aprobar)
     harness.marcar_sesion(raiz)
     reglas = harness.load_rules(raiz)
 
-    pedidos = [c for c in fase.get("checks_deterministas") or [] if isinstance(c, str)]
-    resueltos, desconocidos = contracts.resolve_check_names(pedidos, reglas)
+    resueltos, sin_obligatorio, desconocidos = contracts.checks_de_la_fase(fase, reglas)
     hallazgos: list[dict] = []
+    for nombre in sin_obligatorio:
+        hallazgos.append({"id": nombre, "resultado": "error_check", "severidad": "error",
+                          "detalle": f"'{nombre}' está en checks_obligatorios de rules.json "
+                                     f"pero no existe como check ni como grupo: no se "
+                                     f"verificó"})
     for nombre in desconocidos:
         hallazgos.append({"id": nombre, "resultado": "error_check", "severidad": "error",
                           "detalle": f"'{nombre}' no existe como check ni como grupo "
@@ -411,20 +718,33 @@ def cmd_run_checks(args) -> int:
 
     bloqueantes = [h for h in hallazgos
                    if h.get("resultado") == "fallo" and h.get("severidad") == "error"]
+    sin_correr = [h for h in hallazgos if h.get("resultado") == "error_check"]
     resultado = {
         "fase_id": fase["id"],
         "intento": estado["intento_actual"],
-        "resultado": "fallo" if bloqueantes else "ok",
+        "resultado": contracts.resultado_de_checks(hallazgos),
         "base_commit": commit_base,
         "huella_cambio": _huella(raiz, base),
         "checks": hallazgos if hallazgos else [{"id": "sin_hallazgos", "resultado": "ok"}],
     }
+    # Seguir sin un check que no corrió lo decide el humano, con su motivo. No tapa un
+    # fallo: con errores bloqueantes la fase falla igual.
+    motivo = (args.aceptar_sin_verificar or "").strip()
+    aceptado = resultado["resultado"] == "no_verificado" and bool(motivo)
+    if aceptado:
+        resultado["sin_verificar_aceptado"] = {
+            "motivo": motivo, "checks": sorted({h["id"] for h in sin_correr})}
     errores_contrato = contracts.validate_checks_result(resultado)
     if errores_contrato:
         return _error("checks.json generado es inválido (bug del harness): "
                       + "; ".join(errores_contrato))
 
-    destino = harness.intento_dir(raiz, ticket_id, fase["id"], estado["intento_actual"])
+    ya_fallaron = _fallaron_en_la_entrega_anterior(raiz, ticket_id, estado)
+    if ensayo:
+        return _cerrar_ensayo(destino, resultado, _ensayos_hechos(destino) + 1,
+                              ajustes.limite(raiz, "ensayos"),
+                              bloqueantes, sin_correr, ya_fallaron)
+
     harness.write_json(destino / "checks.json", resultado)
     _guardar_foto_de_piezas(raiz, fase, destino)
     print(f"checks: {resultado['resultado']} — {len(bloqueantes)} error(es) bloqueante(s), "
@@ -437,15 +757,47 @@ def cmd_run_checks(args) -> int:
             encoding="utf-8")
         print(f"Diff de la fase: {destino / ARCHIVO_DIFF}")
 
+    # Un check que no pudo correr no es un fallo del código (no gasta intento) ni una
+    # verificación (la fase no avanza): se arregla lo que le impidió correr, o el
+    # humano acepta seguir sin él.
+    if resultado["resultado"] == "no_verificado" and not aceptado:
+        # De un traceback basta la última línea, que es la excepción.
+        detalle = "; ".join(
+            f"{h['id']}: {(str(h.get('detalle') or '').strip().splitlines() or ['?'])[-1]}"
+            for h in sin_correr)
+        sys.stderr.write(
+            f"HARNESS · {len(sin_correr)} check(s) no pudieron correr: {detalle}.\n"
+            f"Lo que debían comprobar quedó sin comprobar. La fase sigue en "
+            f"'{estado['estado']}' y no se gastó ningún intento.\n"
+            f"Arregla lo que les impidió correr (el entorno, el perfil, la base de la "
+            f"fase) y vuelve a correr 'run-checks'. No toques el check para que pase.\n"
+            f"Si no se puede arreglar, el humano decide si se sigue sin esa "
+            f"verificación: run-checks --aceptar-sin-verificar \"<motivo>\" (queda "
+            f"registrado en checks.json y el escéptico lo ve).\n")
+        return 3
+    if aceptado:
+        print(f"Aviso: la fase sigue sin {len(sin_correr)} check(s) que no corrieron, "
+              f"aceptado por el humano: {motivo}")
+
     # Un fallo de checks es un intento perdido, igual que un rechazo del escéptico:
     # el contador lo lleva el CLI, no la memoria del modelo.
     if not bloqueantes:
         state.set_estado(raiz, ticket_id, fase["id"], "en_verificacion")
         return 0
     razon = "; ".join(f"{h['id']}: {h.get('detalle', '')}" for h in bloqueantes)
-    nuevo = state.registrar_fallo(raiz, ticket_id, fase["id"], "check", razon)
+    # Regla de parada: el mismo check en dos entregas seguidas dice que insistir no lo
+    # arregla. Lo decide una comparación de ids, no la memoria del modelo.
+    repetidos = sorted(ya_fallaron & {h["id"] for h in bloqueantes})
+    if repetidos:
+        razon += f" — repite el fallo del intento anterior en: {', '.join(repetidos)}"
+    nuevo = state.registrar_fallo(raiz, ticket_id, fase["id"], "check", razon,
+                                  escalar=bool(repetidos))
     print(f"Fallo registrado. Estado: {nuevo['estado']}, "
           f"intento {nuevo['intento_actual']}/{nuevo['max_reintentos']}")
+    if repetidos:
+        print(f"Regla de parada: {', '.join(repetidos)} falló en dos entregas seguidas. "
+              f"La fase escala sin gastar los intentos que quedaban: el humano decide "
+              f"si la reabre con /fase-reabrir y qué cambia.")
     _decir_cierre(raiz, ticket_id, fase["id"])
     return 1
 
@@ -459,6 +811,9 @@ def cmd_record_veredicto(args) -> int:
     if estado["estado"] == "pausada":
         return _error(f"la fase '{fase['id']}' está pausada: reanúdala con "
                       f"/fase {fase['id']}")
+    sin_aprobar = _plan_sin_aprobar(raiz, ticket_id)
+    if sin_aprobar:
+        return _error(sin_aprobar)
     # El veredicto juzga lo que pasó los checks: sin checks de este intento, o con
     # el código cambiado después, no hay sobre qué juzgar.
     if estado["estado"] != "en_verificacion":
@@ -532,13 +887,18 @@ def cmd_modelo_esceptico(args) -> int:
     if fijado is not None and not anfitrion.modelo_valido(fijado):
         return _error(f"rules.json: esceptico.modelo '{fijado}' no es un alias de Claude "
                       f"({', '.join(MODELOS_CLAUDE)}) ni proveedor/modelo")
+    # Lo que el humano fijó para este proyecto manda sobre lo que trae el perfil.
+    del_proyecto = ajustes.modelo(raiz, "esceptico")
+    origen = "rules.json fija esceptico.modelo"
+    if del_proyecto is not None:
+        fijado, origen = del_proyecto, f"{ajustes.ARCHIVO} fija el modelo del escéptico en"
 
     en_zcode = anfitrion.actual() == anfitrion.ZCODE
     instalado = anfitrion.modelo_del_esceptico_instalado() if en_zcode else None
     if fijado is not None:
         if en_zcode and instalado != fijado:
             # Ignorarlo haría creer que juzga un modelo que no es.
-            return _error(f"rules.json fija esceptico.modelo '{fijado}', pero el escéptico "
+            return _error(f"{origen} '{fijado}', pero el escéptico "
                           f"instalado juzga con "
                           f"'{instalado or HEREDA_LA_SESION}': en ZCode el modelo sale de la "
                           f"definición del agente. Vuelve a desplegar con "
@@ -553,6 +913,11 @@ def cmd_modelo_esceptico(args) -> int:
     print(modelo)
 
     if not en_zcode:
+        if fijado is not None and anfitrion.familia(modelo) == anfitrion.familia(args.ejecutor):
+            # Fijarlo es decisión del proyecto; que coincida con quien ejecutó se dice.
+            sys.stderr.write(
+                f"Aviso: el escéptico tiene fijado el mismo modelo que ejecutó la fase "
+                f"({anfitrion.familia(modelo)}): quien juzga comparte sus puntos ciegos.\n")
         return 0
     sys.stderr.write(
         f"En ZCode el subagente `skeptic` toma el modelo de su definición: invócalo sin "
@@ -575,6 +940,75 @@ def cmd_modelo_esceptico(args) -> int:
     return 0
 
 
+def cmd_modelo_agente(args) -> int:
+    """Con qué modelo invocar a un subagente del harness: el que fijan los ajustes del
+    proyecto, o nada si vale el de su definición. Solo el modelo va a stdout."""
+    raiz = resolver_proyecto(args.project)
+    if args.rol == "esceptico":
+        return _error("el modelo del escéptico depende de quién ejecutó la fase: "
+                      "pregúntalo con 'modelo-esceptico --ejecutor <modelo>'")
+    _, errores = ajustes.estado(raiz)
+    if errores:
+        sys.stderr.write(f"Aviso: {'; '.join(errores)}. No vale ningún ajuste: invoca a "
+                         f"`{ajustes.AGENTE[args.rol]}` sin `model` y díselo al humano.\n")
+        return 0
+    fijado = ajustes.modelo(raiz, args.rol)
+    if anfitrion.actual() == anfitrion.ZCODE:
+        sys.stderr.write(
+            f"En ZCode el subagente `{ajustes.AGENTE[args.rol]}` toma el modelo de su "
+            f"definición: invócalo sin pasarle `model`."
+            + (f" Los ajustes del proyecto piden '{fijado}' y aquí no se aplican: díselo "
+               f"al humano." if fijado else "") + "\n")
+        return 0
+    if fijado is None:
+        sys.stderr.write(f"Sin modelo fijado para `{ajustes.AGENTE[args.rol]}`: invócalo "
+                         f"sin `model`, con el de su definición.\n")
+        return 0
+    print(fijado)
+    return 0
+
+
+def cmd_ajustes(args) -> int:
+    """Muestra los ajustes del proyecto o, con `clave=valor`, los cambia. Cambiarlos es
+    del humano: la guardia solo deja pasar los valores que él tecleó."""
+    raiz = resolver_proyecto(args.project)
+    if not (raiz / ".claude" / harness.PROFILE_MARKER).is_file():
+        return _error(f"no hay .claude/{harness.PROFILE_MARKER} en {raiz}: despliega el "
+                      f"perfil del proyecto antes de ajustarlo")
+    archivo = ajustes.ruta(raiz)
+    config, errores = ajustes.estado(raiz)
+    if args.restablecer:
+        if args.pares:
+            return _error("--restablecer va solo: quita todos los ajustes del proyecto")
+        archivo.unlink(missing_ok=True)
+        print(f"Ajustes del proyecto restablecidos: se quitó {archivo}.")
+        print(ajustes.resumen(None))
+        return 0
+    if errores:
+        return _error("; ".join(errores) + ". Así no vale ningún ajuste del proyecto. "
+                      "Vuelve a lo de siempre con /harness-ajustes --restablecer")
+    if not args.pares:
+        print(ajustes.resumen(config))
+        print("Se cambian con /harness-ajustes clave=valor (o clave=defecto), que "
+              "escribe el humano.")
+        return 0
+    nuevo, errores = ajustes.aplicar(config or {}, args.pares)
+    if errores:
+        return _error("; ".join(errores))
+    if nuevo:
+        harness.write_json(archivo, nuevo)
+        print(f"Ajustes guardados en {archivo}")
+    else:
+        archivo.unlink(missing_ok=True)
+        print("Sin ajustes propios: el proyecto vuelve a lo de siempre.")
+    print(ajustes.resumen(nuevo))
+    if nuevo.get("modelos") and anfitrion.actual() == anfitrion.ZCODE:
+        print("Aviso: en ZCode cada subagente toma el modelo de su definición y estos no "
+              "se aplican desde aquí. Para cambiarlo hay que volver a desplegar "
+              "(-ModeloEsceptico para el escéptico).")
+    return 0
+
+
 def cmd_generar_prueba(args) -> int:
     raiz = resolver_proyecto(args.project)
     activa = _fase_activa(raiz)
@@ -593,8 +1027,10 @@ def cmd_generar_prueba(args) -> int:
     destino = harness.intento_dir(raiz, ticket_id, fase["id"], estado["intento_actual"])
     destino.mkdir(parents=True, exist_ok=True)
     archivo = destino / "prueba_manual.md"
-    archivo.write_text(prueba_manual.render(fase, estado["intento_actual"], pasos),
-                       encoding="utf-8")
+    archivo.write_text(
+        prueba_manual.render(fase, estado["intento_actual"], pasos,
+                             ajustes.limite(raiz, "devoluciones_probador")),
+        encoding="utf-8")
     # Copia estructurada para el probador: los pasos con su 'quien', sin el markdown.
     harness.write_json(destino / "prueba_pasos.json", pasos)
     print(f"Guion de prueba escrito en {archivo}")
@@ -611,7 +1047,80 @@ def cmd_generar_prueba(args) -> int:
               "consulta o de API y marca 'no ejecutado' los que necesiten navegador.")
     if n_agente:
         print(f"Siguiente: invoca al subagente 'probador' con {destino} y "
-              f"{prueba_asistida.ruta(raiz)}")
+              f"{prueba_asistida.ruta(raiz)}, y registra lo que entregue con "
+              f"'record-probador'")
+    return 0
+
+
+def _una_linea(valor) -> str:
+    return " ".join(str(valor or "").split())
+
+
+def cmd_record_probador(args) -> int:
+    """Lo que el probador vio en cada paso. Una falla devuelve la fase a corrección sin
+    esperar al humano; aprobar sigue siendo solo del humano."""
+    raiz = resolver_proyecto(args.project)
+    activa = _fase_activa(raiz)
+    if activa is None:
+        return _error("no hay fase activa: corre 'open-fase'")
+    ticket_id, _, fase, estado = activa
+    if estado["estado"] != "esperando_humano":
+        return _error(f"la fase '{fase['id']}' está en estado '{estado['estado']}': lo que "
+                      f"vio el probador se registra en 'esperando_humano', después de "
+                      f"'generar-prueba'")
+    carpeta = harness.intento_dir(raiz, ticket_id, fase["id"], estado["intento_actual"])
+    ruta_guion = carpeta / "prueba_pasos.json"
+    if not ruta_guion.is_file():
+        return _error(f"falta {ruta_guion}: corre 'generar-prueba' antes del probador")
+    guion = harness.read_json(ruta_guion)
+    if not prueba_manual.contar([p for p in guion if isinstance(p, dict)])[0]:
+        return _error("el guion de este intento no tiene pasos del probador: no hay nada "
+                      "que registrar")
+    entrada = harness.read_json(Path(args.archivo))
+    errores = contracts.validate_resultado_probador(entrada, guion)
+    if errores:
+        return _error("resultado del probador inválido: " + "; ".join(errores))
+
+    pasos = [{"numero": p["numero"], "resultado": p["resultado"],
+              "visto": _una_linea(p.get("visto"))}
+             for p in sorted(entrada["pasos"], key=lambda p: p["numero"])]
+    archivo = carpeta / contracts.ARCHIVO_PROBADOR
+    harness.write_json(archivo, {"fase_id": fase["id"], "intento": estado["intento_actual"],
+                                 "pasos": pasos})
+    conteo = {r: sum(1 for p in pasos if p["resultado"] == r)
+              for r in sorted({p["resultado"] for p in pasos})}
+    print("Probador: " + ", ".join(f"{n} {r}" for r, n in conteo.items()) + f" → {archivo}")
+
+    fallas = [p for p in pasos if p["resultado"] == "falla"]
+    sin_probar = [p for p in pasos if p["resultado"] not in ("pasa", "falla")]
+    if sin_probar:
+        print("Le quedan al humano, además de sus pasos: "
+              + ", ".join(f"paso {p['numero']} ({p['resultado']})" for p in sin_probar) + ".")
+    if not fallas:
+        print("Sin fallas del probador. El veredicto es del humano: /fase-ok o "
+              "/fase-fallo <paso> \"<observación>\".")
+        return 0
+
+    detalle = "; ".join(
+        f"paso {p['numero']} ({_una_linea(guion[p['numero'] - 1].get('paso'))}) — esperado: "
+        f"{_una_linea(guion[p['numero'] - 1].get('esperado'))}; visto: {p['visto']}"
+        for p in fallas)
+    tope = ajustes.limite(raiz, "devoluciones_probador")
+    usadas = sum(1 for f in estado["historial_fallos"] if f.get("origen") == "probador")
+    if usadas >= tope:
+        print(f"El probador vio fallar: {detalle}.")
+        porque = (f"Ya devolvió esta fase {usadas} veces, que es su tope" if tope else
+                  "En este proyecto el probador no devuelve la fase (devoluciones_probador=0)")
+        print(f"{porque}: esta falla no se "
+              f"registra sola. Decide el humano con la evidencia: /fase-fallo <paso> "
+              f"\"<observación>\" o /fase-ok.")
+        return 0
+    nuevo = state.registrar_fallo(raiz, ticket_id, fase["id"], "probador",
+                                  f"probador: falló el {detalle}", sin_gastar=True)
+    print(f"El probador vio fallar: {detalle}.")
+    print(f"La fase vuelve a corrección sin esperar al humano, y no gasta un intento del "
+          f"plan (devolución {usadas + 1}/{tope} del probador). Estado: {nuevo['estado']}, "
+          f"intento {nuevo['intento_actual']}/{nuevo['max_reintentos']}")
     return 0
 
 
@@ -664,6 +1173,10 @@ def cmd_record_manual(args) -> int:
     if args.resultado == "fallo" and (args.paso is None or not args.observacion):
         return _error("un fallo exige --paso y --observacion: sin eso el intento "
                       "siguiente no sabe qué corregir")
+
+    sin_aprobar = _plan_sin_aprobar(raiz, ticket_id) if args.resultado == "ok" else ""
+    if sin_aprobar:
+        return _error(sin_aprobar)
 
     carpeta = harness.intento_dir(raiz, ticket_id, fase["id"], estado["intento_actual"])
     ruta_veredicto = carpeta / "veredicto.json"
@@ -804,16 +1317,21 @@ def cmd_record_hallazgos(args) -> int:
             return _error(f"la propuesta dice que hallazgos[{i}] reincide en "
                           f"{_fuera_de_entradas(raiz, ref)}")
 
+    # Cada reapertura abre una ronda: la fase vuelve a cerrarse y el reflector vuelve
+    # a proponer, sin tocar lo que el humano ya resolvió en las rondas anteriores.
+    ronda = len(estado.get("reaperturas") or [])
     previo = lib_hallazgos.leer(raiz, ticket_id, fase_id)
     existentes = (previo or {}).get("hallazgos", [])
-    if any(h.get("origen") != "humano" and h.get("estado") != "propuesto" for h in existentes):
+    if any(h.get("origen") != "humano" and h.get("estado") != "propuesto"
+           and h.get("ronda", 0) == ronda for h in existentes):
         return _error(f"la fase '{fase_id}' ya tiene hallazgos resueltos: no se "
                       f"reescriben para no pisar tus decisiones")
 
-    # Los del humano se conservan; los del reflector aún propuestos se reemplazan.
-    # La numeración sigue al id más alto que hubo, incluso de los reemplazados: un hN
-    # que el humano ya vio nunca pasa a nombrar otra lección.
-    items = [h for h in existentes if h.get("origen") == "humano"]
+    # Los del humano y los ya resueltos se conservan; los del reflector aún propuestos
+    # se reemplazan. La numeración sigue al id más alto que hubo, incluso de los
+    # reemplazados: un hN que el humano ya vio nunca pasa a nombrar otra lección.
+    items = [h for h in existentes
+             if h.get("origen") == "humano" or h.get("estado") != "propuesto"]
     siguiente = max((int(h["id"][1:]) for h in existentes), default=0) + 1
     nuevos = propuesta["hallazgos"]
     for numero, h in enumerate(nuevos, start=siguiente):
@@ -822,6 +1340,8 @@ def cmd_record_hallazgos(args) -> int:
             item[campo] = h[campo]
         if h.get("reincide"):
             item["reincide"] = h["reincide"]
+        if ronda:
+            item["ronda"] = ronda
         items.append(item)
     datos = {"ticket_id": ticket_id, "fase_id": fase_id, "hallazgos": items}
     md = lib_hallazgos.guardar(raiz, datos)
@@ -830,6 +1350,9 @@ def cmd_record_hallazgos(args) -> int:
         print("Sin hallazgos nuevos del reflector en esta fase.")
     else:
         print(f"{len(nuevos)} hallazgo(s) propuesto(s) en {md}")
+    # La fase quedó cerrada del todo: qué sigue lo dice el disco, no la conversación.
+    if (harness.read_current(raiz) or {}).get("ticket_id") == ticket_id:
+        print(f"Siguiente paso: {situacion.datos(raiz)['siguiente']}.")
     return 0
 
 
@@ -1232,6 +1755,16 @@ def cmd_hallazgos_pendientes(args) -> int:
     return 0
 
 
+def cmd_estado(args) -> int:
+    """Solo lee: una sesión nueva lo corre para saber dónde quedó el ticket."""
+    datos = situacion.datos(resolver_proyecto(args.project), harness.sesion_actual())
+    if args.json:
+        print(json.dumps(datos, ensure_ascii=False, indent=2))
+    else:
+        sys.stdout.write(situacion.render(datos))
+    return 0
+
+
 def cmd_report(args) -> int:
     raiz = resolver_proyecto(args.project)
     datos = report.agregar(raiz)
@@ -1260,6 +1793,24 @@ def construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--fase", required=True)
     p.set_defaults(func=cmd_open_fase)
 
+    p = sub.add_parser("resumen-plan",
+                       help="Muestra qué decide el plan en cada fase y si está aprobado")
+    p.add_argument("--project")
+    p.set_defaults(func=cmd_resumen_plan)
+
+    p = sub.add_parser("aprobar-plan",
+                       help="El humano aprueba el plan del ticket activo; queda congelado")
+    p.add_argument("--project")
+    p.add_argument("--sin-auditar", metavar="MOTIVO",
+                   help="El humano aprueba un plan que el auditor no revisó")
+    p.set_defaults(func=cmd_aprobar_plan)
+
+    p = sub.add_parser("record-auditoria",
+                       help="Registra la auditoría del plan del ticket activo")
+    p.add_argument("--project")
+    p.add_argument("--archivo", required=True)
+    p.set_defaults(func=cmd_record_auditoria)
+
     p = sub.add_parser("validate", help="Valida un archivo contra su contrato")
     p.add_argument("--project")
     p.add_argument("--contrato", required=True, choices=sorted(VALIDADORES))
@@ -1271,8 +1822,21 @@ def construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--motivo")
     p.set_defaults(func=cmd_pausar_fase)
 
+    p = sub.add_parser("reabrir-fase",
+                       help="El humano devuelve al ciclo una fase escalada")
+    p.add_argument("--project")
+    p.add_argument("--fase", help="la fase a reabrir; por defecto, la activa")
+    p.add_argument("--motivo", help="qué cambia en el intento que sigue")
+    p.add_argument("--intentos", type=int, default=1,
+                   help="cuántos intentos más se le dan (por defecto, 1)")
+    p.set_defaults(func=cmd_reabrir_fase)
+
     p = sub.add_parser("run-checks", help="Corre los checks de la fase activa")
     p.add_argument("--project")
+    p.add_argument("--aceptar-sin-verificar", metavar="MOTIVO",
+                   help="el humano acepta seguir aunque algún check no pudo correr")
+    p.add_argument("--ensayo", action="store_true",
+                   help="corre los checks sin entregar: no gasta intento ni mueve la fase")
     p.set_defaults(func=cmd_run_checks)
 
     p = sub.add_parser("record-veredicto", help="Registra el veredicto del escéptico")
@@ -1288,10 +1852,33 @@ def construir_parser() -> argparse.ArgumentParser:
                    help="modelo del que ejecutó la fase, o 'desconocido'")
     p.set_defaults(func=cmd_modelo_esceptico)
 
+    p = sub.add_parser("modelo-agente",
+                       help="Con qué modelo invocar a un subagente, según los ajustes "
+                            "del proyecto")
+    p.add_argument("--project")
+    p.add_argument("rol", choices=ajustes.ROLES)
+    p.set_defaults(func=cmd_modelo_agente)
+
+    p = sub.add_parser("ajustes",
+                       help="Muestra o cambia los topes del ciclo y el modelo de cada "
+                            "subagente en este proyecto")
+    p.add_argument("--project")
+    p.add_argument("pares", nargs="*", metavar="clave=valor",
+                   help="ajuste a cambiar; 'clave=defecto' lo quita")
+    p.add_argument("--restablecer", action="store_true",
+                   help="quita todos los ajustes del proyecto")
+    p.set_defaults(func=cmd_ajustes)
+
     p = sub.add_parser("generar-prueba", help="Escribe el guion de prueba manual")
     p.add_argument("--project")
     p.add_argument("--pasos-json", required=True)
     p.set_defaults(func=cmd_generar_prueba)
+
+    p = sub.add_parser("record-probador",
+                       help="Registra lo que el probador vio en cada paso del guion")
+    p.add_argument("--project")
+    p.add_argument("--archivo", required=True, help="JSON con el resultado por paso")
+    p.set_defaults(func=cmd_record_probador)
 
     p = sub.add_parser("setup-prueba",
                        help="Muestra o guarda qué navegador y qué base usa el probador")
@@ -1408,6 +1995,12 @@ def construir_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("hallazgos-pendientes", help="Lista los hallazgos sin resolver")
     p.add_argument("--project")
     p.set_defaults(func=cmd_hallazgos_pendientes)
+
+    p = sub.add_parser("estado",
+                       help="Dónde quedó el ticket activo y qué sigue, leído del disco")
+    p.add_argument("--project")
+    p.add_argument("--json", action="store_true", help="Imprime los datos en JSON")
+    p.set_defaults(func=cmd_estado)
 
     p = sub.add_parser("report", help="Reporte de solo lectura de lecciones, hallazgos y fases")
     p.add_argument("--project")

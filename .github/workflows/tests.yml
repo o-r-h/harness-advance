@@ -1,0 +1,36 @@
+# La suite del harness, en cada pull request y en main.
+#
+# Corre en los tres sistemas porque los fallos de rutas y de intérprete solo aparecen
+# en el que no usa quien hizo el cambio: Claude Code se usa en Windows y ZCode en macOS.
+# Solo stdlib: no hay nada que instalar además de Python y git.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unittest:
+    name: unittest (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Suite
+        run: python -m unittest discover -s tests -q

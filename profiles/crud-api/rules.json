@@ -23,6 +23,7 @@
     "mensaje": "Dependencia nueva de NuGet: requiere aprobación humana explícita"
   },
   "checks_estructurales": ["dotnet_build"],
+  "checks_obligatorios": ["api_reglas", "no_new_deps", "build"],
   "grupos": {
     "api_reglas": ["no_sql_exec", "no_credenciales", "no_guid_cliente"],
     "build": ["dotnet_build"]

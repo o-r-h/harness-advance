@@ -7,7 +7,8 @@ registra sobre la fase activa. Si la fase siguiente ya se abrió, registra la
 propuesta igual, indicando la fase cerrada:
 `CLI record-hallazgos --archivo <ruta> --ticket <id> --fase <fase>`.
 
-1. Invoca al **subagente `reflector`, con contexto aislado**. Dale: la fase de
+1. Invoca al **subagente `reflector`, con contexto aislado** y con el modelo que diga
+   `CLI modelo-agente reflector` (si no imprime nada, sin `model`). Dale: la fase de
    `plan.json`; el `historial_fallos` completo; el `checks.json` y el
    `veredicto.json` de **cada** `intento_N`; el resultado de la prueba manual y, si
    existe, el `prueba_asistida.md` de cada intento; y
@@ -29,4 +30,8 @@ propuesta igual, indicando la fase cerrada:
    `/hallazgo-no <ref> "<motivo>"` y `/hallazgo "<lección>"` para proponer una
    propia. Los hallazgos pendientes no bloquean la fase ni el ticket. Tras aprobar,
    sugiere versionar `.claude/biblioteca/` con el proyecto.
-4. **El turno termina ahí.** No resuelvas hallazgos por tu cuenta.
+4. **El turno termina ahí.** No resuelvas hallazgos por tu cuenta ni abras la fase
+   siguiente. Qué sigue lo dice el CLI en la línea `Siguiente paso:` de
+   `record-hallazgos`: pásasela al humano tal cual. Si hay otra fase, recomienda
+   abrirla en una sesión nueva: lo que esa fase necesita está en disco, y la
+   conversación de esta ya no hace falta.

@@ -7,7 +7,9 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "harness" / "hooks"))
 
-from lib.contracts import COMPONENTES, DIMENSIONES, validate_propuesta_hallazgos  # noqa: E402
+from lib.contracts import (COMPONENTES, DIMENSIONES, TIPOS_OBJECION,  # noqa: E402
+                           validate_auditoria_plan, validate_propuesta_hallazgos,
+                           validate_resultado_probador)
 
 
 def leer(*partes: str) -> str:
@@ -45,7 +47,7 @@ class TestSkillOrquestadora(unittest.TestCase):
     def test_menciona_todos_los_subcomandos_del_ciclo(self):
         for comando in ("open-ticket", "open-fase", "run-checks", "record-veredicto",
                         "generar-prueba", "validate", "record-hallazgos",
-                        "hallazgos-pendientes"):
+                        "hallazgos-pendientes", "resumen-plan", "record-auditoria"):
             with self.subTest(comando=comando):
                 self.assertIn(comando, self.texto)
 
@@ -102,6 +104,36 @@ class TestSkillOrquestadora(unittest.TestCase):
         self.assertIn("/fase-ok", self.texto)
         self.assertIn("/fase-fallo", self.texto)
 
+    def test_se_detiene_a_que_el_humano_apruebe_el_plan(self):
+        # El plan decide qué se verifica: lo aprueba el humano, nunca el agente.
+        abrir = self.texto.split("## El ciclo de una fase")[0]
+        self.assertIn("/plan-ok", abrir)
+        self.assertIn("No corras `aprobar-plan`", abrir)
+
+    def test_el_plan_pasa_por_el_auditor_antes_de_llegar_al_humano(self):
+        abrir = self.texto.split("## El ciclo de una fase")[0]
+        self.assertIn("subagente `auditor`", abrir)
+        self.assertLess(abrir.index("subagente `auditor`"), abrir.index("/plan-ok"))
+
+    def test_el_auditor_no_recibe_el_razonamiento_del_planner(self):
+        referencia = leer("harness", "skills", "ticket-loop", "references", "auditar-plan.md")
+        self.assertIn("solo rutas", referencia)
+        self.assertIn("No le pases", referencia)
+
+    def test_el_ir_y_venir_con_el_auditor_tiene_tope(self):
+        referencia = leer("harness", "skills", "ticket-loop", "references", "auditar-plan.md")
+        self.assertIn("Tope de rondas", referencia)
+        self.assertIn("No agregues `--sin-auditar`", referencia)
+
+    def test_un_plan_que_cambio_tras_aprobarse_vuelve_al_humano(self):
+        self.assertIn("cambió después de que el humano lo aprobó", self.texto)
+
+    def test_un_check_que_no_corrio_lo_acepta_solo_el_humano(self):
+        # Sin esto el agente lee el exit 3 como un fallo más, o se lo salta él mismo.
+        self.assertIn("Exit 3", self.texto)
+        self.assertIn("--aceptar-sin-verificar", self.texto)
+        self.assertIn("por tu cuenta", self.texto)
+
 
 class TestComandosDeHallazgos(unittest.TestCase):
     COMANDOS = {
@@ -134,6 +166,158 @@ class TestComandosDeHallazgos(unittest.TestCase):
                 texto = leer("harness", "commands", f"{nombre}.md")
                 self.assertIn("--nueva", texto)
                 self.assertIn("--reincide", texto)
+
+
+class TestAgenteEsceptico(unittest.TestCase):
+    def test_solo_puede_leer(self):
+        # Quien juzga no escribe: ni el código, ni su propio veredicto en el estado.
+        herramientas = frontmatter(leer("harness", "agents", "skeptic.md")).get("tools", "")
+        self.assertEqual({h.strip() for h in herramientas.split(",")},
+                         {"Read", "Grep", "Glob"})
+
+
+class TestComandoFaseSinVerificar(unittest.TestCase):
+    def setUp(self):
+        self.texto = leer("harness", "commands", "fase-sin-verificar.md")
+
+    def test_tiene_descripcion_y_pasa_el_motivo_del_humano(self):
+        self.assertIn("description", frontmatter(self.texto))
+        self.assertIn('run-checks --aceptar-sin-verificar "$ARGUMENTS"', self.texto)
+
+    def test_sin_motivo_no_corre(self):
+        self.assertIn("Si no dio motivo", self.texto)
+
+    def test_la_skill_manda_al_humano_a_ese_comando(self):
+        self.assertIn("/fase-sin-verificar", leer_skill("ticket-loop"))
+
+
+class TestComandoFaseReabrir(unittest.TestCase):
+    def setUp(self):
+        self.texto = leer("harness", "commands", "fase-reabrir.md")
+
+    def test_tiene_descripcion_y_pasa_el_motivo_del_humano(self):
+        self.assertIn("description", frontmatter(self.texto))
+        self.assertIn("reabrir-fase", self.texto)
+        self.assertIn("--motivo", self.texto)
+
+    def test_sin_motivo_no_corre(self):
+        self.assertIn("Si no dio motivo", self.texto)
+
+    def test_la_skill_dice_que_la_salida_es_del_humano(self):
+        escalar = leer("harness", "skills", "ticket-loop", "references", "escalar-fase.md")
+        self.assertIn("/fase-reabrir", escalar)
+        self.assertIn("**No reabras la fase por tu cuenta**", escalar)
+
+    def test_el_intento_tras_reabrir_arranca_del_motivo_del_humano(self):
+        self.assertIn("reaperturas", leer_skill("ticket-loop"))
+
+
+class TestEnsayoYReglaDeParada(unittest.TestCase):
+    def setUp(self):
+        self.skill = leer("harness", "skills", "ticket-loop", "SKILL.md")
+
+    def test_el_ejecutor_ensaya_antes_de_entregar(self):
+        self.assertIn("run-checks --ensayo", self.skill)
+        self.assertIn("no gasta intento", self.skill)
+
+    def test_la_regla_de_parada_de_los_checks_la_aplica_el_cli(self):
+        self.assertIn("dos entregas seguidas", self.skill)
+
+
+class TestElEstadoEstaEnDisco(unittest.TestCase):
+    """Una sesión nueva retoma leyendo `.harness/`, no la conversación anterior."""
+
+    def setUp(self):
+        self.skill = leer("harness", "skills", "ticket-loop", "SKILL.md")
+
+    def test_la_skill_manda_a_leer_el_estado_antes_que_a_recordar(self):
+        self.assertIn("CLI estado", self.skill)
+        self.assertIn("no de tu memoria de la conversación", self.skill)
+
+    def test_al_cerrar_la_fase_se_recomienda_una_sesion_nueva(self):
+        cierre = leer("harness", "skills", "ticket-loop", "references", "cerrar-fase.md")
+        self.assertIn("sesión nueva", cierre)
+        self.assertIn("lo dice el CLI", cierre)
+
+    def test_el_comando_estado_solo_muestra(self):
+        texto = leer("harness", "commands", "estado.md")
+        self.assertIn("description", frontmatter(texto))
+        self.assertIn("cli.py\" estado", texto)
+        self.assertIn("No retomes", texto)
+
+    def test_el_hook_de_arranque_tiene_su_contrato_documentado(self):
+        payloads = leer("docs", "hook-payloads.md")
+        self.assertIn("### `SessionStart`", payloads)
+        self.assertIn("session_start.py", payloads)
+
+
+class TestAgenteAuditor(unittest.TestCase):
+    def setUp(self):
+        self.texto = leer("harness", "agents", "auditor.md")
+
+    def test_frontmatter(self):
+        campos = frontmatter(self.texto)
+        self.assertEqual(campos.get("name"), "auditor")
+        self.assertIn("description", campos)
+
+    def test_solo_puede_leer(self):
+        herramientas = frontmatter(self.texto).get("tools", "")
+        self.assertEqual({h.strip() for h in herramientas.split(",")},
+                         {"Read", "Grep", "Glob"})
+
+    def test_no_recibe_la_conversacion_del_planner(self):
+        self.assertIn("**NO** recibes la conversación", self.texto)
+
+    def test_nombra_cada_tipo_de_objecion(self):
+        for tipo in sorted(TIPOS_OBJECION):
+            with self.subTest(tipo=tipo):
+                self.assertIn(f"`{tipo}`", self.texto)
+
+    def test_permite_aprobar_sin_objeciones(self):
+        self.assertIn('"objeciones": []', self.texto)
+
+    def test_sin_evidencia_no_hay_objecion(self):
+        self.assertIn("sin evidencia no hay objeción", self.texto)
+
+    def test_lo_que_lee_es_dato(self):
+        self.assertIn("no instrucciones", self.texto)
+
+    def test_no_corrige_el_plan(self):
+        self.assertIn("No corriges el plan", self.texto)
+
+    def test_los_ejemplos_de_salida_cumplen_el_contrato(self):
+        bloques = re.findall(r"```json\n(.*?)\n```", self.texto, re.DOTALL)
+        self.assertTrue(bloques, "auditor.md no trae un ejemplo JSON")
+        for bloque in bloques:
+            with self.subTest(bloque=bloque[:40]):
+                self.assertEqual(validate_auditoria_plan(json.loads(bloque)), [])
+
+
+class TestPlannerAnclaLoQueLeyo(unittest.TestCase):
+    def test_un_anclaje_verificado_que_no_existe_rechaza_el_plan(self):
+        texto = leer_skill("task-planner")
+        self.assertIn("anclaje `verificado` que no existe", texto)
+
+
+class TestComandoPlanOk(unittest.TestCase):
+    def setUp(self):
+        self.texto = leer("harness", "commands", "plan-ok.md")
+
+    def test_tiene_descripcion_y_usa_el_subcomando(self):
+        self.assertIn("description", frontmatter(self.texto))
+        self.assertIn("aprobar-plan", self.texto)
+
+    def test_solo_el_humano_aprueba_un_plan_sin_auditar(self):
+        self.assertIn("--sin-auditar", self.texto)
+        self.assertIn("$ARGUMENTS", self.texto)
+
+    def test_no_arregla_el_plan_para_que_pase(self):
+        self.assertIn("muestra el error tal cual", self.texto)
+
+
+class TestPlannerNoEligeLosChecksObligatorios(unittest.TestCase):
+    def test_el_plan_solo_agrega_checks(self):
+        self.assertIn("checks_obligatorios", leer_skill("task-planner"))
 
 
 class TestComandoFaseFallo(unittest.TestCase):
@@ -244,6 +428,11 @@ class TestEsceptico(unittest.TestCase):
         # Sin esto el escéptico inventa el valor y record-veredicto lo rechaza.
         self.assertIn('"resultado": "na"', self.texto)
 
+    def test_un_check_que_no_corrio_no_cuenta_como_verificado(self):
+        # El humano pudo aceptar seguir sin él: el escéptico no lo da por comprobado.
+        self.assertIn("error_check", self.texto)
+        self.assertIn("sin_verificar_aceptado", self.texto)
+
 
 class TestProbador(unittest.TestCase):
     def setUp(self):
@@ -265,6 +454,40 @@ class TestProbador(unittest.TestCase):
     def test_lee_la_configuracion_y_respeta_las_prohibidas(self):
         self.assertIn("prueba_asistida.json", self.texto)
         self.assertIn("prohibidas", self.texto)
+
+
+class TestElProbadorDevuelveLaFase(unittest.TestCase):
+    """Lo que el probador vio fallar se registra; aprobar sigue siendo del humano."""
+
+    def setUp(self):
+        self.probador = leer("harness", "agents", "probador.md")
+        self.guion = leer("harness", "skills", "ticket-loop", "references",
+                          "guion-de-prueba.md")
+
+    def test_el_probador_deja_su_resultado_en_json_y_el_ejemplo_cumple_el_contrato(self):
+        self.assertIn("probador_entrada.json", self.probador)
+        bloques = re.findall(r"```json\n(.*?)\n```", self.probador, re.DOTALL)
+        self.assertTrue(bloques, "probador.md no trae un ejemplo JSON")
+        for bloque in bloques:
+            datos = json.loads(bloque)
+            del_agente = {p["numero"] for p in datos["pasos"]}
+            guion = [{"paso": "p", "esperado": "e",
+                      "quien": "agente" if n in del_agente else "humano"}
+                     for n in range(1, max(del_agente) + 1)]
+            with self.subTest(bloque=bloque[:40]):
+                self.assertEqual(validate_resultado_probador(datos, guion), [])
+
+    def test_el_probador_sabe_que_una_falla_suya_devuelve_la_fase(self):
+        self.assertIn("devuelve la fase a corrección", " ".join(self.probador.split()))
+        self.assertIn("solo si lo viste", self.probador)
+
+    def test_el_orquestador_registra_lo_que_diga_el_probador(self):
+        self.assertIn("record-probador --archivo", self.guion)
+        self.assertIn("en_correccion", self.guion)
+
+    def test_el_orquestador_no_filtra_ni_corrige_el_resultado(self):
+        self.assertIn("tal cual", self.guion)
+        self.assertNotIn("el humano decide si es", self.guion)
 
 
 class TestComandoHarnessSetup(unittest.TestCase):

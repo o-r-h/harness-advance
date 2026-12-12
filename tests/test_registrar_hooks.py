@@ -15,6 +15,10 @@ HOOKS = "C:/harness/hooks"
 CMD_CHECK = f'python "{Path(HOOKS) / "check_rules.py"}"'
 CMD_GATE = f'python "{Path(HOOKS) / "gate_phase.py"}"'
 MATCHER_CHECK = "Edit|Write|MultiEdit"
+CMD_GUARDIA = f'python "{Path(HOOKS) / "guard_state.py"}"'
+CMD_MARCA = f'python "{Path(HOOKS) / "human_mark.py"}"'
+CMD_ARRANQUE = f'python "{Path(HOOKS) / "session_start.py"}"'
+MATCHER_GUARDIA = "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell"
 
 
 def _ajeno(matcher: str) -> dict:
@@ -54,12 +58,27 @@ class TestRegistrar(unittest.TestCase):
         self.assertEqual(nuevo["hooks"]["Stop"], [_propio("", CMD_GATE)])
         sin = copy.deepcopy(nuevo)
         sin["hooks"]["PostToolUse"].pop()
+        sin["hooks"]["PreToolUse"].pop()
         del sin["hooks"]["Stop"]
+        del sin["hooks"]["UserPromptSubmit"]
+        sin["hooks"]["SessionStart"].pop()
         self.assertEqual(sin, REAL)
         self.assertEqual(list(sin), list(REAL))
         self.assertEqual(list(sin["hooks"]), list(REAL["hooks"]))
-        self.assertEqual(len(lineas), 2)
+        self.assertEqual(len(lineas), 5)
         self.assertTrue(all("registrado" in linea for linea in lineas))
+
+    def test_registra_la_guardia_del_estado_y_la_marca_del_humano(self):
+        nuevo, _ = registrar_hooks.registrar(REAL, HOOKS)
+        self.assertEqual(nuevo["hooks"]["PreToolUse"][-1],
+                         _propio(MATCHER_GUARDIA, CMD_GUARDIA))
+        self.assertEqual(nuevo["hooks"]["UserPromptSubmit"], [_propio("", CMD_MARCA)])
+
+    def test_registra_el_estado_al_arrancar_la_sesion_sin_tocar_los_ajenos(self):
+        # Un solo registro con matcher vacío cubre startup, resume, clear y compact.
+        nuevo, _ = registrar_hooks.registrar(REAL, HOOKS)
+        self.assertEqual(nuevo["hooks"]["SessionStart"][:-1], REAL["hooks"]["SessionStart"])
+        self.assertEqual(nuevo["hooks"]["SessionStart"][-1], _propio("", CMD_ARRANQUE))
 
     def test_no_muta_la_entrada(self):
         copia = copy.deepcopy(REAL)
@@ -70,7 +89,7 @@ class TestRegistrar(unittest.TestCase):
         primero, _ = registrar_hooks.registrar(REAL, HOOKS)
         segundo, lineas = registrar_hooks.registrar(primero, HOOKS)
         self.assertEqual(segundo, primero)
-        self.assertEqual(len(lineas), 2)
+        self.assertEqual(len(lineas), 5)
         self.assertTrue(all("ya estaba" in linea for linea in lineas))
 
     def test_ruta_vieja_se_actualiza(self):
@@ -146,7 +165,9 @@ class TestRegistrar(unittest.TestCase):
     def test_sin_clave_hooks(self):
         nuevo, _ = registrar_hooks.registrar({"model": "x"}, HOOKS)
         self.assertEqual(nuevo["model"], "x")
-        self.assertEqual(set(nuevo["hooks"]), {"PostToolUse", "Stop"})
+        self.assertEqual(set(nuevo["hooks"]),
+                         {"PostToolUse", "Stop", "PreToolUse", "UserPromptSubmit",
+                          "SessionStart"})
 
 
 PY = "/opt/homebrew/bin/python3"
@@ -171,6 +192,20 @@ class TestRegistrarEnZCode(unittest.TestCase):
                              "hooks": [self._nuestro("check_rules.py")]}],
             "Stop": [{"matcher": "", "hooks": [self._nuestro("gate_phase.py")]}]}}})
         self.assertIn("hooks: activados (enabled)", lineas)
+
+    def test_la_guardia_y_la_marca_no_se_registran_sin_haber_capturado_su_payload(self):
+        # En ZCode no se capturó qué recibe un PreToolUse ni cómo se le niega una
+        # herramienta: registrar a ciegas podría dejar la sesión sin herramientas.
+        datos, lineas = self.registrar()
+        self.assertEqual(sorted(datos["hooks"]["events"]), ["PostToolUse", "Stop"])
+        self.assertFalse(any("guard_state" in l or "human_mark" in l for l in lineas))
+
+    def test_el_estado_al_arrancar_tampoco_se_registra_sin_capturar_su_payload(self):
+        # No se capturó qué recibe SessionStart en ZCode ni cómo llega su salida al
+        # modelo. Allí el estado se pide con el subcomando `estado`.
+        datos, lineas = self.registrar()
+        self.assertNotIn("SessionStart", datos["hooks"]["events"])
+        self.assertFalse(any("session_start" in l for l in lineas))
 
     def test_activa_unos_hooks_apagados_sin_tocar_lo_ajeno(self):
         # Registrados pero con `enabled` en falso: ZCode no correría ninguno.

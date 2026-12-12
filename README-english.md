@@ -22,6 +22,7 @@ checks) is pure Python, so it can also be used with other models (see
 - [The ticket cycle](#the-ticket-cycle)
 - [Assisted test](#assisted-test)
   - [Project setup: `/harness-setup`](#project-setup-harness-setup)
+  - [Project settings: `/harness-ajustes`](#project-settings-harness-ajustes)
 - [Findings and lessons library](#findings-and-lessons-library)
   - [Curate the library](#curate-the-library)
 - [Installation and deployment](#installation-and-deployment)
@@ -55,7 +56,16 @@ Rules that sustain it:
 - **The agent writes JSON and a script validates and rejects it** if it doesn't meet the contract.
 - **The phase doesn't close without the human gate**: the `Stop` hook prevents ending the
   turn with a phase mid-cycle.
-- **Retries have a limit**: when exhausted, the phase goes to `escalated` and returns to the human.
+- **Retries have a limit**: when exhausted, the phase goes to `escalated` and returns to the human,
+  who decides whether to reopen it with `/fase-reabrir`.
+- **An attempt is not spent on what a script already knows**: before delivering, the executor
+  rehearses the checks (`run-checks --ensayo`, up to 3 times per attempt) without spending an
+  attempt. And if the same check fails in two deliveries in a row, the CLI escalates the phase
+  without waiting for the attempts to run out: insisting was not fixing it.
+- **State lives on disk, not in the conversation**: `/estado` reports the plan, each phase,
+  whose turn it is and the next step, reading only `.harness/`. In Claude Code a new
+  session receives it on startup (and after `/clear` or a compaction), so you can close the
+  session when a phase ends and open the next one clean.
 
 ---
 
@@ -85,7 +95,9 @@ DA1–DA9) and the spec, decisions D10–D13 and sections §6.6, §10 and §10.1
 ```mermaid
 flowchart TD
     A["/ticket-abrir"] --> P["task-planner: plan.md + plan.json<br/>(reads the library)"]
-    P --> F["/fase fase_N"]
+    P --> U["auditor: reviews the plan without the planner's history<br/>(max. 3 fix rounds)"]
+    U --> O["/plan-ok<br/>— the human approves the plan —"]
+    O --> F["/fase fase_N"]
     F --> E["Profile executor<br/>(PostToolUse hook validates every file)"]
     E --> C{"run-checks"}
     C -- "fail" --> E
@@ -94,9 +106,11 @@ flowchart TD
     S -- "approves, no manual test" --> X
     S -- "approves" --> M["Manual test script<br/>— agent stops —"]
     M -- "/fase-fallo" --> E
+    M -. "the tester sees a step fail<br/>(max. 2 per phase)" .-> E
     M -- "/fase-ok" --> X["On closing a phase:<br/>reflector → hallazgos.md"]
     E -. "retries exhausted" .-> Z["escalated → human"]
     Z --> X
+    Z -. "/fase-reabrir" .-> E
     X --> H["/hallazgo-ok · /hallazgo-editar · /hallazgo-no"]
     H --> B[("library")]
     B -. "next ticket" .-> P
@@ -104,7 +118,7 @@ flowchart TD
 
 Each pass through the executor is an **attempt**. A check failure, skeptic
 rejection, or manual test failure is saved in `historial_fallos` with its
-origin (`check`, `esceptico`, or `humano`), and the next attempt receives the
+origin (`check`, `esceptico`, `probador`, or `humano`), and the next attempt receives the
 full history. Corrections demanded by the live hook don't count as attempts:
 they're self-correction.
 
@@ -120,10 +134,49 @@ attempt. **It does not give the verdict**: you do, with `/fase-ok` or `/fase-fal
 after reviewing the evidence and running the `humano` steps. A step the tester marks
 `simulado` (simulated) or `no ejecutado` (not run) does not count as passed.
 
+**What the tester sees fail does not wait for you.** If an `agente` step fails, the phase
+goes back to correction with that failure recorded (origin `probador`: the step, what was
+expected and what was seen), just like a failed check or a skeptic rejection. That return
+does not spend one of the plan's attempts, and it has its own cap: 2 per phase. On the
+third, the failure reaches you flagged and you decide, so a tester that fails for no reason
+cannot keep the phase spinning. Approving is still yours alone.
+
 `humano` steps are those that need a login, paying or charging, something the browser
 does rather than the page (reopening a closed tab), or comparing against the mockup.
 The tester never types credentials: if it hits a login, it stops, you sign in in that
 window, and it is invoked again.
+
+### Project settings: `/harness-ajustes`
+
+The cycle's limits and each subagent's model have a factory value, and each project
+can set its own. Plain `/harness-ajustes` shows the current ones;
+`/harness-ajustes key=value ...` changes them, and they are stored in
+`<project>/.claude/ajustes.json`.
+
+| Setting | Factory | What it is |
+|---|---|---|
+| `ensayos` | 3 | Times the executor may run the checks without delivering, per attempt (1 to 10) |
+| `devoluciones_probador` | 2 | Times the tester sends a phase back to correction; `0` = never, everything reaches you (0 to 5) |
+| `rondas_auditoria` | 3 | Rounds between the auditor and the planner before the plan reaches you with whatever is left (1 to 5) |
+| `auditor`, `esceptico`, `probador`, `reflector`, `curador` | the one in its definition | Model that subagent runs with: `haiku`, `sonnet`, `opus`, `fable` or `provider/model` |
+
+For example: `/harness-ajustes ensayos=5 esceptico=opus`. `key=defecto` removes one
+setting and `--restablecer` removes them all.
+
+- **They are not asked at session start.** These are verification knobs: which model
+  judges and how many retries there are. For one phase to be comparable with another
+  they must be written down and change only when you decide.
+- **You change them, not the agent.** The agent can only pass to the CLI the values you
+  typed in that turn: it cannot raise its own limits or edit the file.
+- **With no model set for the skeptic**, it keeps judging with a different model than
+  the executor's. If you set one, that is your call: the harness warns when it matches
+  the executor.
+- **The executor's model does not go here.** It is a profile agent: change the `model:`
+  of its `.md`, in the project's agents folder.
+- **In ZCode per-role models do not apply from here**: there each subagent takes the
+  model from its definition, set at deploy time. The limits do apply.
+- **Reasoning effort is not a separate setting.** With `provider/model` it goes in the
+  name itself (`...$high`); with Claude aliases the harness does not set it.
 
 ### Project setup: `/harness-setup`
 
@@ -313,8 +366,11 @@ from `.claude/agents/`, which is where an agent is edited.
    project's `.gitignore`. For ZCode it additionally rewrites the CLI path in commands and
    skills and adapts the agents (tool names and model).
 
-   It also registers the two hooks (`check_rules.py` and `gate_phase.py`) in the host's
-   configuration and reports what it did with each. It only adds what's missing: it
+   It also registers the hooks in the host's configuration: `check_rules.py` and
+   `gate_phase.py` on both hosts, plus `guard_state.py` and `human_mark.py` on Claude
+   Code (the guard for the state and for your decisions) and `session_start.py` (the
+   ticket's state when a session starts). It reports what it did with
+   each. It only adds what's missing: it
    doesn't touch your other hooks or the rest of the file, and if it modifies it leaves a
    backup first (`settings.json.bak-dd-mm-yyyy-HHMMSS`; in ZCode, `config.json.bak-…`). If
    the file isn't valid JSON, it doesn't touch it and deployment fails. In ZCode it also
@@ -338,11 +394,16 @@ see [Create a new project profile](docs/tecnico.md#crear-el-perfil-de-un-proyect
 | Command | When |
 |---|---|
 | `/harness-setup` | Once per project: which browser and which database the tester uses (see [Assisted test](#assisted-test)) |
+| `/harness-ajustes [key=value ...]` | See or change the cycle's limits and each subagent's model in this project (see [Project settings](#project-settings-harness-ajustes)) |
 | `/harness-doctor` | Checks, without changing anything, whether the harness and the project are installed correctly: Python, git, registered hooks, profile, declared checks, assisted test and the active phase. Each failure comes with its fix |
 | `/ticket-abrir <requirement or .md path>` | Start a ticket: asks for number, developer, and date, and generates the plan |
 | `/fase fase_N` | Run a phase's full cycle; ends at the manual test script |
+| `/plan-ok [sin-auditar <reason>]` | Approve the ticket's plan, after reading `plan.md` and the summary the agent shows (per phase: checks, manual test and retries, flagging phases that close without a human or without checks, plus the auditor's unresolved objections). No phase opens without it. If the plan changes afterwards, it must be approved again. `sin-auditar <reason>` approves a plan the auditor did not review; only you decide that |
+| `/estado` | See where the active ticket stands: the plan, each phase with its state and attempt, whose turn it is and the next step. Read-only. Useful when you come back from a break or open a new session; when a phase closes, open the next one in a new session (or after `/clear`), and this is what brings it up to date |
 | `/fase-pausa ["<reason>"]` | Pause the active phase to discuss something else or end the day. Resumes with `/fase fase_N` without spending an attempt. If you opened another ticket meanwhile, reopen it first with the same id and its `ticket_context.json` data, without replanning |
 | `/fase-ok` | Manual test passed. Closes the phase and calls the reflector |
+| `/fase-sin-verificar <reason>` | `run-checks` exited with 3 because a check could not run, and you decide to go on without that verification. The reason is stored in `checks.json` and the skeptic reads it |
+| `/fase-reabrir [fase_N] "<what changes>" [--intentos N]` | Reopen a phase that ended `escalado`. It gets one more attempt (or as many as you say) and your instruction is recorded: that is where the attempt starts from; the failure history is kept. It is the only way out of `escalado` and the agent cannot run it on its own. Use it too if you fixed something by hand: the new attempt still goes through the checks, the skeptic and your test |
 | `/fase-fallo <step> "<what happened>"` | Manual test failed at that step; starts the next attempt |
 | `/hallazgo-ok <ref>` | Approve a finding |
 | `/hallazgo-editar <ref> "<lesson>"` | Edit and approve a finding |
@@ -514,8 +575,9 @@ When you finish one, mark it with `/hallazgo-hecho`: it leaves debt.
 
 **Findings.** How many were approved as-is, how many with edits, how many were recurrences, and how many are yours; the **proposed undecided**, with their reference (decide them with `/hallazgo-ok`, `/hallazgo-editar`, or `/hallazgo-no`), and the rejected with their reason. Many edits suggest the reflector writes poorly; many rejections, that it proposes what isn't a pattern.
 
-**Phases.** Attempts per phase (`used/max` and state), escalated phases, failure origin
-(`check`, `esceptico`, `humano`), most violated rules, and phases the skeptic rejected
+**Phases.** Attempts per phase (`used/max` and state), escalated phases, the ones you
+reopened after escalating, failure origin
+(`check`, `esceptico`, `probador`, `humano`), most violated rules, and phases the skeptic rejected
 in two or more attempts, with their reasons. A phase rejected multiple times for similar reasons is a candidate for a deterministic check. A heavily violated rule may be poorly written or not reaching who needs it.
 
 **Files that couldn't be read.** Only appears if there were any: invalid JSON,
@@ -537,6 +599,20 @@ Debt
 
 | CLI Message | What happened |
 |---|---|
+| `N check(s) no pudieron correr: …` (exit 3) | A check crashed or was missing something it needs to run (the compiler, its `.py`, the phase base). It is not a code failure: no attempt is spent and the phase does not advance. Fix what was missing and run `run-checks` again; if that is not possible, you decide to go on without that verification with `/fase-sin-verificar <reason>` (it is recorded and the skeptic sees it) |
+| `'…' es una decisión del humano: solo corre cuando él escribe /…` | The agent tried to approve the plan, pass the manual test, go on unverified, reopen an escalated phase or decide on a lesson without you asking in that turn (Claude Code only). If you want it done, type the command yourself; it holds for that turn, not the next |
+| `… lo escribe solo el CLI del harness` | The agent tried to hand-edit the state (`fase_state.json`, `checks.json`, `veredicto.json`, the approvals, the library). Nothing to fix: the hook stopped it |
+| `la fase '…' es de solo lectura` | The plan did not give that phase `edit` in `herramientas_permitidas` and the agent tried to modify a file. If the phase had to write, that is a plan change: fix it and approve it again |
+| `la fase '…' está escalada (agotó sus N intentos)` | `/fase` on a phase that used up its attempts. It will not run another one by itself: you decide, with `/fase-reabrir "<what changes>"` |
+| `solo se reabre una fase escalada` | `/fase-reabrir` on a phase that did not escalate. If it is paused, resume it with `/fase fase_N` |
+| `reabrir la fase … exige un motivo` | `/fase-reabrir` without saying what changes in the next attempt |
+| `ya van 3 ensayos en el intento N` | The executor used up that attempt's check rehearsals. The next step is delivering with `run-checks`, which does count |
+| `Regla de parada: … falló en dos entregas seguidas` | The same blocking check failed two deliveries in a row and the phase escalated with attempts left. Read the agent's report and decide: `/fase-reabrir "<what changes>"`, change the plan, or leave it escalated |
+| `el plan de '…' no está aprobado` | Nobody approved the plan yet, or the ticket was opened before this version. Read it and run `/plan-ok` |
+| `este plan no pasó por el auditor` | The plan changed after the audit, or was never audited (a ticket opened before this version). Ask the agent to audit it, or approve it yourself with `/plan-ok sin-auditar <reason>` |
+| `el anclaje '…' está marcado 'verificado' pero …` | The plan cites as read a file or line that does not exist. The planner fixes the reference or marks it `por_confirmar` |
+| `tope de 3 rondas de auditoría alcanzado` | The planner and the auditor did not converge. Read the objections in the summary and decide: `/plan-ok`, ask for a specific change, or drop the plan |
+| `plan.json cambió después de que el humano lo aprobó` | The plan is no longer the one you approved (another success criterion, other checks, no manual test). No attempt is spent. If the change is yours or you accept it, `/plan-ok` again; otherwise put `plan.json` back as it was |
 | `el código cambió después de 'run-checks': <files>` | Code changed between the checks and the skeptic's verdict. Run the checks and the skeptic again; no attempt is spent |
 | `el código cambió después de la verificación: <files>` | `/fase-ok` on code that differs from what was verified. If the change does not matter, repeat `/fase-ok --aceptar-cambio "<reason>"` (it is recorded); if it does, use `/fase-fallo` |
 | `el veredicto se registra en 'en_verificacion'…` | A verdict was recorded without a clean `run-checks` in this attempt |

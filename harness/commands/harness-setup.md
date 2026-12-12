@@ -26,6 +26,9 @@ directorio actual no está dentro del proyecto, agrega `--project <ruta del proy
    `CLI setup-prueba --navegador <servidor> | --sin-navegador --base <servidor> | --sin-base [--ambiente <ambiente>] [--prohibida <herramienta> ...]`
    y muéstrale el resumen que imprime.
 
+Al terminar, corre `CLI ajustes` y muéstrale la salida: los topes del ciclo y el modelo
+de cada subagente los cambia él con `/harness-ajustes clave=valor`, no tú.
+
 Las `prohibidas` son un bloqueo técnico: `setup-prueba` genera en el proyecto un
 `probador.md` (en `.claude/agents/` en Claude Code, en `.zcode/agents/` en ZCode), una
 copia del probador con esas herramientas en `disallowedTools`, que el proyecto usa

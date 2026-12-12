@@ -15,10 +15,18 @@ ESTADOS_FASE = frozenset({
 # Estados desde los que se puede pausar una fase (y a los que vuelve al reanudar).
 ESTADOS_EN_CICLO = frozenset({"en_ejecucion", "en_correccion", "en_verificacion"})
 CONFIANZAS = frozenset({"verificado", "por_confirmar"})
-ORIGENES = frozenset({"check", "esceptico", "humano"})
+ORIGENES = frozenset({"check", "esceptico", "probador", "humano"})
 SEVERIDADES = frozenset({"error", "warning"})
 RESULTADOS_CHECK = frozenset({"ok", "fallo", "error_check"})
 RESULTADOS_PRUEBA = frozenset({"ok", "fallo", "pendiente", "na"})
+# Ensayos de `run-checks --ensayo` por intento, y dónde queda el último.
+MAX_ENSAYOS = 3
+ARCHIVO_ENSAYO = "ensayo.json"
+# Lo que el probador puede decir de un paso. Solo `falla` devuelve la fase a corrección,
+# y a lo sumo MAX_DEVOLUCIONES_PROBADOR veces por fase: pasado eso decide el humano.
+RESULTADOS_PROBADOR = frozenset({"pasa", "falla", "simulado", "no ejecutado", "bloqueado"})
+MAX_DEVOLUCIONES_PROBADOR = 2
+ARCHIVO_PROBADOR = "probador.json"
 
 RE_FECHA = re.compile(r"^\d{2}-\d{2}-\d{4}$")
 RE_FASE_ID = re.compile(r"^fase_\d+$")
@@ -122,6 +130,25 @@ def resolve_check_names(nombres: list[str], rules: dict) -> tuple[list[str], lis
         else:
             desconocidos.append(nombre)
     return resueltos, desconocidos
+
+
+def checks_obligatorios(rules: dict | None) -> list[str]:
+    """Los checks (o grupos) que el perfil exige en toda fase: `checks_obligatorios`
+    de rules.json. Qué se verifica no lo elige quien escribe el plan; el plan solo
+    agrega."""
+    declarados = rules.get("checks_obligatorios") if isinstance(rules, dict) else None
+    return [c for c in declarados or [] if isinstance(c, str)] \
+        if isinstance(declarados, list) else []
+
+
+def checks_de_la_fase(fase: dict, rules: dict) -> tuple[list[str], list[str], list[str]]:
+    """Los checks que corre una fase: los obligatorios del perfil y los que pide el
+    plan, cada uno una sola vez. Devuelve (resueltos, obligatorios que no existen,
+    pedidos por el plan que no existen)."""
+    obligatorios, sin_obligatorio = resolve_check_names(checks_obligatorios(rules), rules)
+    pedidos = [c for c in fase.get("checks_deterministas") or [] if isinstance(c, str)]
+    del_plan, sin_pedido = resolve_check_names(pedidos, rules)
+    return list(dict.fromkeys(obligatorios + del_plan)), sin_obligatorio, sin_pedido
 
 
 def _validar_agente_ejecutor(fase: dict, agentes: set[str] | None,
@@ -266,13 +293,70 @@ def validate_checks_result(data: dict) -> list[str]:
                 errores.append(f"{prefijo}severidad: esperado uno de {sorted(SEVERIDADES)}")
             _texto(check, "detalle", errores, prefijo)
 
-    bloqueantes = [c for c in checks if isinstance(c, dict)
-                   and c.get("resultado") == "fallo" and c.get("severidad") == "error"]
-    esperado = "fallo" if bloqueantes else "ok"
+    esperado = resultado_de_checks(checks)
     if data.get("resultado") != esperado:
         errores.append(f"resultado: se esperaba '{esperado}' — un check con severidad "
-                       f"'error' y resultado 'fallo' obliga a 'fallo'; los 'warning' y "
-                       f"'error_check' no bloquean")
+                       f"'error' y resultado 'fallo' obliga a 'fallo'; si no hay ninguno, "
+                       f"un 'error_check' obliga a 'no_verificado'; los 'warning' no "
+                       f"bloquean")
+
+    if "sin_verificar_aceptado" in data:  # el humano aceptó seguir sin esos checks
+        aceptado = data["sin_verificar_aceptado"]
+        if esperado != "no_verificado":
+            errores.append("sin_verificar_aceptado: solo vale con resultado 'no_verificado'")
+        if not isinstance(aceptado, dict):
+            errores.append("sin_verificar_aceptado: debe ser objeto {motivo, checks}")
+        else:
+            _texto(aceptado, "motivo", errores, "sin_verificar_aceptado.")
+            _lista(aceptado, "checks", errores, "sin_verificar_aceptado.",
+                   permite_vacia=False)
+    return errores
+
+
+def resultado_de_checks(checks: list) -> str:
+    """El agregado de una corrida: 'fallo' si algún check con severidad 'error' falló;
+    si no, 'no_verificado' si alguno no pudo correr ('error_check'); si no, 'ok'.
+
+    Un check que no corrió no es un fallo del código, pero tampoco una verificación:
+    darlo por 'ok' haría creer que se comprobó lo que nadie comprobó."""
+    validos = [c for c in checks if isinstance(c, dict)]
+    if any(c.get("resultado") == "fallo" and c.get("severidad") == "error" for c in validos):
+        return "fallo"
+    if any(c.get("resultado") == "error_check" for c in validos):
+        return "no_verificado"
+    return "ok"
+
+
+def validate_resultado_probador(data, guion: list) -> list[str]:
+    """Lo que el probador entrega: un resultado por cada paso `agente` del guion.
+
+    `guion` es el `prueba_pasos.json` del intento; los pasos se numeran desde 1, igual
+    que en `prueba_manual.md`."""
+    pasos = data.get("pasos") if isinstance(data, dict) else None
+    if not isinstance(pasos, list) or not all(isinstance(p, dict) for p in pasos):
+        return ["debe ser un objeto con 'pasos': una lista de {numero, resultado, visto}"]
+    del_agente = {n for n, paso in enumerate(guion, start=1)
+                  if isinstance(paso, dict) and paso.get("quien", "humano") == "agente"}
+    errores: list[str] = []
+    vistos: set[int] = set()
+    for i, paso in enumerate(pasos):
+        prefijo = f"pasos[{i}]."
+        numero = paso.get("numero")
+        if not isinstance(numero, int) or isinstance(numero, bool) or numero not in del_agente:
+            errores.append(f"{prefijo}numero: '{numero}' no es un paso del probador en el "
+                           f"guion (son {sorted(del_agente)})")
+            continue
+        if numero in vistos:
+            errores.append(f"{prefijo}numero: el paso {numero} está repetido")
+        vistos.add(numero)
+        if paso.get("resultado") not in RESULTADOS_PROBADOR:
+            errores.append(f"{prefijo}resultado: esperado uno de "
+                           f"{sorted(RESULTADOS_PROBADOR)}")
+        elif paso["resultado"] == "falla" and not str(paso.get("visto") or "").strip():
+            errores.append(f"{prefijo}visto: una falla dice qué se vio en vez de lo "
+                           f"esperado; sin eso el intento siguiente no sabe qué corregir")
+    errores += [f"falta el resultado del paso {n}, que el guion le dio al probador"
+                for n in sorted(del_agente - vistos)]
     return errores
 
 
@@ -315,6 +399,51 @@ def validate_veredicto(data: dict) -> list[str]:
     return errores
 
 
+TIPOS_OBJECION = frozenset({
+    "requerimiento_sin_cubrir", "fuera_de_alcance", "criterio_no_verificable",
+    "anclaje_no_sostiene", "supuesto_sin_marcar", "verificacion_insuficiente",
+    "orden_de_fases",
+})
+
+
+def validate_auditoria_plan(data: dict, plan: dict | None = None) -> list[str]:
+    """Lo que devuelve el auditor del plan: aprueba sin objeciones, o rechaza con al
+    menos una; cada objeción dice de qué fase es (o `plan`), de qué tipo y con qué
+    evidencia."""
+    if not isinstance(data, dict):
+        return ["auditoria_plan: requerido, objeto JSON"]
+    errores: list[str] = []
+    _texto(data, "ticket_id", errores)
+    aprobado = data.get("aprobado")
+    if not isinstance(aprobado, bool):
+        errores.append("aprobado: requerido, booleano")
+    objeciones = data.get("objeciones")
+    if not isinstance(objeciones, list):
+        errores.append("objeciones: requerido, lista")
+        return errores
+    if aprobado is True and objeciones:
+        errores.append("aprobado: no puede ser true con objeciones; si alguna objeción "
+                       "se sostiene, el plan no está aprobado")
+    if aprobado is False and not objeciones:
+        errores.append("objeciones: un rechazo exige al menos una objeción")
+    fases = {f.get("id") for f in (plan or {}).get("fases") or [] if isinstance(f, dict)}
+    for indice, objecion in enumerate(objeciones):
+        prefijo = f"objeciones[{indice}]."
+        if not isinstance(objecion, dict):
+            errores.append(f"objeciones[{indice}]: debe ser objeto")
+            continue
+        fase_id = objecion.get("fase_id")
+        if fase_id != "plan" and not (isinstance(fase_id, str) and RE_FASE_ID.match(fase_id)):
+            errores.append(f"{prefijo}fase_id: esperado 'plan' o fase_N")
+        elif plan is not None and fase_id != "plan" and fase_id not in fases:
+            errores.append(f"{prefijo}fase_id: '{fase_id}' no es una fase del plan")
+        if objecion.get("tipo") not in TIPOS_OBJECION:
+            errores.append(f"{prefijo}tipo: esperado uno de {sorted(TIPOS_OBJECION)}")
+        _texto(objecion, "detalle", errores, prefijo)
+        _texto(objecion, "evidencia", errores, prefijo)
+    return errores
+
+
 def _validar_pausas(data: dict, errores: list[str]) -> None:
     """`pausas` es opcional, salvo en una fase pausada, donde no puede faltar ni ir vacía."""
     if "pausas" not in data:
@@ -340,6 +469,30 @@ def _validar_pausas(data: dict, errores: list[str]) -> None:
         _texto(pausa, "motivo", errores, prefijo)
 
 
+def _validar_reaperturas(data: dict, errores: list[str]) -> None:
+    """`reaperturas` es opcional: una entrada por cada vez que el humano reabrió la
+    fase después de que escaló."""
+    if "reaperturas" not in data:
+        return
+    reaperturas = data["reaperturas"]
+    if not isinstance(reaperturas, list):
+        errores.append("reaperturas: debe ser lista")
+        return
+    for indice, reapertura in enumerate(reaperturas):
+        prefijo = f"reaperturas[{indice}]."
+        if not isinstance(reapertura, dict):
+            errores.append(f"reaperturas[{indice}]: debe ser objeto")
+            continue
+        fecha = reapertura.get("fecha")
+        if not isinstance(fecha, str) or not RE_FECHA.match(fecha):
+            errores.append(f"{prefijo}fecha: formato esperado dd-mm-aaaa")
+        _texto(reapertura, "motivo", errores, prefijo)
+        for campo in ("intentos", "intento"):
+            valor = reapertura.get(campo)
+            if not isinstance(valor, int) or isinstance(valor, bool) or valor < 1:
+                errores.append(f"{prefijo}{campo}: entero mayor o igual a 1")
+
+
 def validate_fase_state(data: dict) -> list[str]:
     if not isinstance(data, dict):
         return ["fase_state: requerido, objeto JSON"]
@@ -359,6 +512,7 @@ def validate_fase_state(data: dict) -> list[str]:
                            "(al excederlo la fase pasa a 'escalado')")
 
     _validar_pausas(data, errores)
+    _validar_reaperturas(data, errores)
 
     historial = data.get("historial_fallos")
     if not isinstance(historial, list):

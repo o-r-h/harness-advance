@@ -14,15 +14,25 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import anfitrion, contracts, gitdiff, harness, prueba_asistida, state
+from . import ajustes, anfitrion, contracts, gitdiff, harness, prueba_asistida, state
 
 OK, AVISO, FALLA = "ok", "aviso", "falla"
 Linea = tuple[str, str, str]
 
 HOOKS = (("PostToolUse", "check_rules.py"), ("Stop", "gate_phase.py"))
+# Solo en Claude Code (registrar_hooks.TABLA): sin ellos el harness funciona, pero que
+# nadie edite el estado a mano ni tome una decisión del humano depende del prompt.
+GUARDIA, MARCA = ("PreToolUse", "guard_state.py"), ("UserPromptSubmit", "human_mark.py")
+SOLO_PROMPT = ("el estado y las decisiones del humano se protegen solo por el prompt")
+# También solo en Claude Code. Sin él nada se rompe: la sesión nueva no arranca sabiendo
+# dónde quedó el ticket y hay que pedírselo al subcomando `estado`.
+ARRANQUE = ("SessionStart", "session_start.py")
+SIN_ARRANQUE = ("una sesión nueva no arranca sabiendo dónde quedó el ticket: se le pide "
+                "con el subcomando 'estado' del CLI")
 PIEZAS = ("hooks/cli.py", "hooks/check_rules.py", "hooks/gate_phase.py",
+          "hooks/guard_state.py", "hooks/human_mark.py", "hooks/session_start.py",
           "agents/skeptic.md", "agents/reflector.md", "agents/curador.md",
-          "agents/probador.md", "skills/ticket-loop/SKILL.md",
+          "agents/probador.md", "agents/auditor.md", "skills/ticket-loop/SKILL.md",
           "skills/task-planner/SKILL.md", "commands/fase.md", "commands/ticket-abrir.md")
 CARPETAS = ("hooks", "agents", "skills", "commands")
 # Lo mismo que deja fuera deploy.py (NO_SE_INSTALA): no puede faltar en lo instalado.
@@ -102,24 +112,45 @@ def _hooks(settings: Path, anfitrion_: str | None = None) -> list[Linea]:
             return [(FALLA, f"los hooks están desactivados en {settings}: hace falta "
                              f"\"enabled\": true dentro de \"hooks\"", DESPLIEGA)]
         bloque = bloque.get("events")
-    lineas: list[Linea] = []
-    for evento, archivo in HOOKS:
+    def registrado(evento: str, archivo: str) -> Linea | None:
+        """Cómo está ese hook; None si no está registrado."""
         patron = re.compile(r"""hooks[/\\]""" + re.escape(archivo) + r"""(?=$|[\s"'])""")
         propios = _nuestros(bloque.get(evento) if isinstance(bloque, dict) else None,
                             patron, en_zcode)
         if not propios:
-            lineas.append((FALLA, f"el hook {evento} ({archivo}) no está registrado en "
-                                  f"{settings}", DESPLIEGA))
-            continue
+            return None
         script, interprete = propios[0]
         if interprete is not None and not shutil.which(interprete):
-            lineas.append((FALLA, f"el hook {evento} usa el intérprete {interprete}, que no "
-                                  f"existe", DESPLIEGA))
-        elif script and not Path(os.path.expandvars(script)).is_file():
-            lineas.append((FALLA, f"el hook {evento} apunta a {script}, que no existe",
-                           DESPLIEGA))
-        else:
-            lineas.append((OK, f"hook {evento} registrado ({archivo})", ""))
+            return (FALLA, f"el hook {evento} usa el intérprete {interprete}, que no "
+                           f"existe", DESPLIEGA)
+        if script and not Path(os.path.expandvars(script)).is_file():
+            return (FALLA, f"el hook {evento} apunta a {script}, que no existe", DESPLIEGA)
+        return (OK, f"hook {evento} registrado ({archivo})", "")
+
+    lineas: list[Linea] = []
+    for evento, archivo in HOOKS:
+        lineas.append(registrado(evento, archivo) or
+                      (FALLA, f"el hook {evento} ({archivo}) no está registrado en "
+                              f"{settings}", DESPLIEGA))
+    if en_zcode:
+        lineas.append((AVISO, f"guardia del estado: en ZCode no se registra, así que "
+                              f"{SOLO_PROMPT}",
+                       "nada que hacer por ahora: falta capturar el payload de PreToolUse "
+                       "en ZCode (docs/hook-payloads.md)"))
+        return lineas
+    lineas.append(registrado(*ARRANQUE) or
+                  (AVISO, f"el hook {ARRANQUE[0]} ({ARRANQUE[1]}) no está registrado: "
+                          f"{SIN_ARRANQUE}", DESPLIEGA))
+    guardia, marca = registrado(*GUARDIA), registrado(*MARCA)
+    lineas.append(guardia or (AVISO, f"el hook {GUARDIA[0]} ({GUARDIA[1]}) no está "
+                                     f"registrado: {SOLO_PROMPT}", DESPLIEGA))
+    if marca is None and guardia is not None:
+        lineas.append((FALLA, f"el hook {MARCA[0]} ({MARCA[1]}) no está registrado y la "
+                              f"guardia sí: ninguna decisión del humano (/plan-ok, "
+                              f"/fase-ok…) podría correr", DESPLIEGA))
+    else:
+        lineas.append(marca or (AVISO, f"el hook {MARCA[0]} ({MARCA[1]}) no está "
+                                       f"registrado: {SOLO_PROMPT}", DESPLIEGA))
     return lineas
 
 
@@ -209,6 +240,20 @@ def _proyecto(inicio: Path) -> list[Linea]:
     elif declarados:
         lineas.append((OK, f"checks estructurales presentes: {', '.join(declarados)}", ""))
 
+    obligatorios = contracts.checks_obligatorios(reglas)
+    _, sin_definir = contracts.resolve_check_names(obligatorios, reglas)
+    if sin_definir:
+        lineas.append((FALLA, "checks_obligatorios nombra checks o grupos que no existen "
+                              "en rules.json: " + ", ".join(sin_definir),
+                       "corrige el nombre o quítalo de checks_obligatorios"))
+    elif obligatorios:
+        lineas.append((OK, f"checks obligatorios en toda fase: {', '.join(obligatorios)}", ""))
+    else:
+        lineas.append((AVISO, "rules.json no declara checks_obligatorios: qué se verifica "
+                              "en cada fase lo decide solo el plan",
+                       "lista en checks_obligatorios los checks o grupos que toda fase "
+                       "debe correr"))
+
     if gitdiff.huella_cambio(raiz) is None:
         lineas.append((AVISO, "el proyecto no es un repositorio git usable: los checks no "
                               "ven qué cambió y la evidencia no queda atada al cambio",
@@ -222,7 +267,26 @@ def _proyecto(inicio: Path) -> list[Linea]:
         lineas.append((OK, ".harness/ está en .gitignore", "") if ignorado else
                       (AVISO, ".harness/ no está en .gitignore: el estado del ciclo "
                               "aparecería como cambio", "agrega la línea '.harness/'"))
-    return lineas + _prueba_asistida(raiz) + _fase_actual(raiz)
+    return lineas + _prueba_asistida(raiz) + _ajustes(raiz) + _fase_actual(raiz)
+
+
+def _ajustes(raiz: Path) -> list[Linea]:
+    """Los ajustes del proyecto, si los hay: sin archivo vale lo de siempre y no se dice."""
+    config, errores = ajustes.estado(raiz)
+    if errores:
+        return [(FALLA, f"{ajustes.ARCHIVO} inválido, así que no vale ningún ajuste: "
+                        f"{'; '.join(errores)}",
+                 "vuelve a lo de siempre con /harness-ajustes --restablecer y fíjalos de nuevo")]
+    if config is None:
+        return []
+    lineas: list[Linea] = [(OK, f"ajustes del proyecto: {', '.join(ajustes.cambiados(config))}",
+                            "")]
+    if config.get("modelos") and anfitrion.actual() == anfitrion.ZCODE:
+        lineas.append((AVISO, f"{ajustes.ARCHIVO} fija modelos por rol, y en ZCode cada "
+                              f"subagente toma el de su definición: no se aplican",
+                       "vuelve a desplegar con el modelo que quieras, o quítalos con "
+                       "/harness-ajustes <rol>=defecto"))
+    return lineas
 
 
 def _prueba_asistida(raiz: Path) -> list[Linea]:

@@ -210,6 +210,28 @@ class TestFaseState(unittest.TestCase):
                 errores = contracts.validate_fase_state(self._base(pausas=pausas))
                 self.assertTrue(any("pausas" in e for e in errores), errores)
 
+    def test_fase_state_acepta_reaperturas(self):
+        estado = self._base(estado="en_correccion", intento_actual=4, max_reintentos=4,
+                            reaperturas=[{"fecha": "11-12-2026", "motivo": "criterio mal leído",
+                                          "intentos": 1, "intento": 4}])
+        self.assertEqual(contracts.validate_fase_state(estado), [])
+
+    def test_fase_state_rechaza_reaperturas_mal_formadas(self):
+        bien = {"fecha": "11-12-2026", "motivo": "x", "intentos": 1, "intento": 4}
+        casos = {
+            "no es lista": "algo",
+            "elemento no es objeto": ["algo"],
+            "falta motivo": [{k: v for k, v in bien.items() if k != "motivo"}],
+            "motivo vacío": [dict(bien, motivo="  ")],
+            "fecha mal formada": [dict(bien, fecha="2026-12-11")],
+            "intentos en cero": [dict(bien, intentos=0)],
+            "intento no es entero": [dict(bien, intento="4")],
+        }
+        for nombre, reaperturas in casos.items():
+            with self.subTest(caso=nombre):
+                errores = contracts.validate_fase_state(self._base(reaperturas=reaperturas))
+                self.assertTrue(any("reaperturas" in e for e in errores), errores)
+
 
 class TestVeredicto(unittest.TestCase):
     def test_veredicto_valido(self):
@@ -258,11 +280,46 @@ class TestChecksResult(unittest.TestCase):
                              "detalle": "arrow function"}]}
         self.assertEqual(contracts.validate_checks_result(bueno), [])
 
-    def test_error_check_no_vuelve_fallido_el_agregado(self):
-        bueno = {"fase_id": "fase_1", "intento": 1, "resultado": "ok",
-                 "checks": [{"id": "sp_params", "resultado": "error_check",
-                             "severidad": "error", "detalle": "Traceback..."}]}
+    ERROR_CHECK = {"id": "sp_params", "resultado": "error_check",
+                   "severidad": "error", "detalle": "Traceback..."}
+
+    def test_un_error_check_no_vuelve_fallido_el_agregado_pero_tampoco_ok(self):
+        base = {"fase_id": "fase_1", "intento": 1, "checks": [self.ERROR_CHECK]}
+        self.assertEqual(
+            contracts.validate_checks_result(dict(base, resultado="no_verificado")), [])
+        for resultado in ("ok", "fallo"):
+            with self.subTest(resultado=resultado):
+                errores = contracts.validate_checks_result(dict(base, resultado=resultado))
+                self.assertTrue(any("no_verificado" in e for e in errores))
+
+    def test_no_verificado_sin_ningun_error_check_es_invalido(self):
+        malo = {"fase_id": "fase_1", "intento": 1, "resultado": "no_verificado",
+                "checks": [{"id": "sin_hallazgos", "resultado": "ok"}]}
+        self.assertTrue(contracts.validate_checks_result(malo))
+
+    def test_un_fallo_bloqueante_manda_sobre_un_error_check(self):
+        datos = {"fase_id": "fase_1", "intento": 1, "resultado": "fallo",
+                 "checks": [self.ERROR_CHECK,
+                            {"id": "no_fetch", "resultado": "fallo", "severidad": "error",
+                             "detalle": "fetch"}]}
+        self.assertEqual(contracts.validate_checks_result(datos), [])
+
+    def test_sin_verificar_aceptado_lleva_motivo_y_checks(self):
+        base = {"fase_id": "fase_1", "intento": 1, "resultado": "no_verificado",
+                "checks": [self.ERROR_CHECK]}
+        bueno = dict(base, sin_verificar_aceptado={"motivo": "sin compilador",
+                                                   "checks": ["sp_params"]})
         self.assertEqual(contracts.validate_checks_result(bueno), [])
+        for malo in ({"motivo": " ", "checks": ["sp_params"]}, {"motivo": "x"}, "sí"):
+            with self.subTest(aceptado=malo):
+                self.assertTrue(contracts.validate_checks_result(
+                    dict(base, sin_verificar_aceptado=malo)))
+
+    def test_sin_verificar_aceptado_solo_vale_en_no_verificado(self):
+        malo = {"fase_id": "fase_1", "intento": 1, "resultado": "ok",
+                "checks": [{"id": "sin_hallazgos", "resultado": "ok"}],
+                "sin_verificar_aceptado": {"motivo": "x", "checks": ["sp_params"]}}
+        self.assertTrue(contracts.validate_checks_result(malo))
 
 
 class TestGuardasPayloadNoDict(unittest.TestCase):
@@ -446,3 +503,49 @@ class TestFormaDelTicket(unittest.TestCase):
             with self.subTest(ref=ref):
                 self.assertIsNone(cli.RE_REF_HALLAZGO.match(ref))
         self.assertIsNotNone(cli.RE_REF_HALLAZGO.match("ISR-109204-P11/fase_1/h1"))
+
+
+OBJECION_OK = {"fase_id": "fase_1", "tipo": "requerimiento_sin_cubrir",
+               "detalle": "Ninguna fase muestra el mensaje de error que pide el ticket",
+               "evidencia": 'ticket.md: "Si se guarda vacío mostrar un mensaje"'}
+
+
+class TestAuditoriaDelPlan(unittest.TestCase):
+    def errores(self, **cambios) -> list[str]:
+        datos = {"ticket_id": "ISR-110722", "aprobado": False, "objeciones": [OBJECION_OK]}
+        datos.update(cambios)
+        return contracts.validate_auditoria_plan(datos, PLAN_OK)
+
+    def test_una_auditoria_que_rechaza_con_sus_objeciones_es_valida(self):
+        self.assertEqual(self.errores(), [])
+
+    def test_una_auditoria_que_aprueba_sin_objeciones_es_valida(self):
+        self.assertEqual(self.errores(aprobado=True, objeciones=[]), [])
+
+    def test_aprobar_con_objeciones_no_es_valido(self):
+        self.assertTrue(self.errores(aprobado=True))
+
+    def test_rechazar_sin_decir_por_que_no_es_valido(self):
+        self.assertTrue(self.errores(objeciones=[]))
+
+    def test_aprobado_es_booleano(self):
+        self.assertTrue(self.errores(aprobado="no"))
+
+    def test_una_objecion_puede_ser_sobre_el_plan_entero(self):
+        self.assertEqual(self.errores(objeciones=[dict(OBJECION_OK, fase_id="plan")]), [])
+
+    def test_una_objecion_nombra_una_fase_del_plan(self):
+        errores = self.errores(objeciones=[dict(OBJECION_OK, fase_id="fase_9")])
+        self.assertTrue(any("fase_9" in e for e in errores), errores)
+
+    def test_el_tipo_de_objecion_sale_de_la_lista(self):
+        self.assertTrue(self.errores(objeciones=[dict(OBJECION_OK, tipo="no_me_gusta")]))
+
+    def test_una_objecion_sin_evidencia_no_es_objecion(self):
+        for campo in ("detalle", "evidencia"):
+            with self.subTest(campo=campo):
+                self.assertTrue(self.errores(objeciones=[dict(OBJECION_OK, **{campo: " "})]))
+
+    def test_lo_que_no_es_un_objeto_se_rechaza_sin_reventar(self):
+        self.assertTrue(contracts.validate_auditoria_plan([], PLAN_OK))
+        self.assertTrue(self.errores(objeciones=["mal"]))

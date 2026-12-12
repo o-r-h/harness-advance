@@ -222,6 +222,7 @@ def agregar(project_root: Path) -> dict:
     escaladas: list[str] = []
     origen_de_fallos: dict[str, int] = {}
     pausas_por_fase: dict[str, int] = {}
+    reaperturas_por_fase: dict[str, int] = {}
     reglas: dict[str, int] = {}
     repetidos: list[dict] = []
     propuestos: list[dict] = []
@@ -246,6 +247,9 @@ def agregar(project_root: Path) -> dict:
                     pausas = len(datos.get("pausas") or [])
                     if pausas:
                         pausas_por_fase[fase] = pausas
+                    reaperturas = len(datos.get("reaperturas") or [])
+                    if reaperturas:
+                        reaperturas_por_fase[fase] = reaperturas
                     if datos["estado"] == "escalado":
                         escaladas.append(fase)
                     razones = []
@@ -305,6 +309,7 @@ def agregar(project_root: Path) -> dict:
         "fases": {
             "intentos_por_fase": intentos_por_fase, "escaladas": escaladas,
             "origen_de_fallos": origen_de_fallos, "pausas_por_fase": pausas_por_fase,
+            "reaperturas_por_fase": reaperturas_por_fase,
             "reglas_mas_violadas": reglas,
             "rechazos_repetidos_del_esceptico": repetidos,
         },
@@ -408,6 +413,9 @@ def _seccion_fases(datos: dict) -> list[str]:
         lineas.append(f"    {fase}: {i['intentos']}/{i['max']} ({i['estado']})")
     if f["escaladas"]:
         lineas.append("  Escaladas: " + ", ".join(f["escaladas"]))
+    if f["reaperturas_por_fase"]:
+        lineas.append("  Reabiertas tras escalar: " + ", ".join(
+            f"{k} {_veces(v)}" for k, v in sorted(f["reaperturas_por_fase"].items())))
     if f["origen_de_fallos"]:
         lineas.append("  Origen de los fallos: " + ", ".join(
             f"{k} {_veces(v)}" for k, v in sorted(f["origen_de_fallos"].items())))

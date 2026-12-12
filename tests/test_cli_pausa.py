@@ -50,6 +50,7 @@ class TestPausa(unittest.TestCase):
         return correr(*args, "--project", str(self.root))
 
     def abrir(self, fase="fase_1"):
+        self.cli("aprobar-plan", "--sin-auditar", "prueba")
         return self.cli("open-fase", "--fase", fase)
 
     def estado(self, fase="fase_1") -> dict:

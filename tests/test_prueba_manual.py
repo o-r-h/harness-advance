@@ -54,6 +54,11 @@ class TestRender(unittest.TestCase):
         self.assertIn("probador", texto)
         self.assertIn("simulado", texto)
 
+    def test_con_tope_cero_dice_que_el_probador_no_devuelve_la_fase(self):
+        guion = prueba_manual.render(FASE, 1, PASOS_MIXTOS, 0)
+        self.assertIn("no devuelve la fase", guion)
+        self.assertNotIn("a lo sumo", guion)
+
     def test_escapa_la_barra_vertical_para_no_romper_la_tabla(self):
         texto = prueba_manual.render(FASE, 1, [{"paso": "a | b", "esperado": "c"}])
         self.assertIn("a \\| b", texto)
@@ -98,6 +103,7 @@ class TestRecordManual(unittest.TestCase):
         correr("open-ticket", "--project", str(self.root), "--ticket-id", "ISR-110722",
                "--nroticket", "110722", "--desarrollador", "OMAR RODRIGUEZ",
                "--fecha", "28-07-2026", "--perfil", "p")
+        correr("aprobar-plan", "--sin-auditar", "prueba", "--project", str(self.root))
         correr("open-fase", "--project", str(self.root), "--fase", "fase_1")
         state.set_estado(self.root, "ISR-110722", "fase_1", "esperando_humano")
         veredicto = {"fase_id": "fase_1", "intento": 1, "aprobado": False,
@@ -167,6 +173,17 @@ class TestRecordManual(unittest.TestCase):
         self.assertIn("1 del probador, 1 del humano", resultado.stdout)
         copia = harness.intento_dir(self.root, "ISR-110722", "fase_1", 1) / "prueba_pasos.json"
         self.assertEqual(harness.read_json(copia), PASOS_MIXTOS)
+
+    def test_el_guion_dice_el_tope_de_devoluciones_de_los_ajustes(self):
+        self.preparar()
+        harness.write_json(self.root / ".claude" / "ajustes.json",
+                           {"limites": {"devoluciones_probador": 4}})
+        entrada = self.root / "pasos.json"
+        entrada.write_text(json.dumps(PASOS_MIXTOS), encoding="utf-8")
+        correr("generar-prueba", "--project", str(self.root), "--pasos-json", str(entrada))
+        guion = (harness.intento_dir(self.root, "ISR-110722", "fase_1", 1)
+                 / "prueba_manual.md").read_text(encoding="utf-8")
+        self.assertIn("a lo sumo 4 veces", guion)
 
     def test_generar_prueba_rechaza_pasos_invalidos(self):
         self.preparar()

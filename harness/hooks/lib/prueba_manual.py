@@ -14,6 +14,8 @@ import json
 import re
 from pathlib import Path
 
+from . import contracts
+
 QUIENES = ("agente", "humano")
 # Una celda de tabla cuyo contenido es solo "falla", con o sin énfasis de markdown.
 RE_CELDA_FALLA = re.compile(r"\|\s*[*_`]*falla[*_`]*\s*(?=\|)", re.IGNORECASE)
@@ -42,8 +44,14 @@ ASISTIDA = """
 antes de que te llegue el turno: deja `prueba_asistida.md` y la carpeta `evidencia/`
 junto a este guion. Revisa esa evidencia y ejecuta tú los pasos *humano* ({n_humano}).
 Un paso que el probador marque **simulado** o **no ejecutado** no cuenta como
-pasado: hazlo tú. El veredicto sigue siendo tuyo.
+pasado: hazlo tú. {devolucion}
+Aprobar sigue siendo solo tuyo.
 """
+DEVUELVE = ("Si el probador ve fallar un paso, la fase vuelve a corrección antes\n"
+            "de llegarte (a lo sumo {tope} veces por fase; después te llega con la falla "
+            "marcada).")
+NO_DEVUELVE = ("Si el probador ve fallar un paso, te llega con la falla marcada: en este\n"
+               "proyecto no devuelve la fase por su cuenta.")
 
 
 def validar_pasos(pasos) -> list[str]:
@@ -104,7 +112,9 @@ def _celda(texto) -> str:
     return str(texto or "").replace("|", "\\|").replace("\n", " ")
 
 
-def render(fase: dict, intento: int, pasos: list[dict]) -> str:
+def render(fase: dict, intento: int, pasos: list[dict],
+           tope: int = contracts.MAX_DEVOLUCIONES_PROBADOR) -> str:
+    """El guion. `tope` es cuántas veces devuelve el probador la fase en este proyecto."""
     configuracion = fase.get("prueba_manual") or {}
     filas = []
     for numero, paso in enumerate(pasos, start=1):
@@ -120,4 +130,7 @@ def render(fase: dict, intento: int, pasos: list[dict]) -> str:
         url=configuracion.get("url", "(sin URL declarada)"),
         datos=configuracion.get("datos", "(sin datos declarados)"),
         filas="\n".join(filas) or "| 1 | | (sin pasos declarados) | |",
-        asistida=ASISTIDA.format(n_agente=n_agente, n_humano=n_humano) if n_agente else "")
+        asistida=ASISTIDA.format(n_agente=n_agente, n_humano=n_humano,
+                                 devolucion=DEVUELVE.format(tope=tope) if tope
+                                 else NO_DEVUELVE)
+        if n_agente else "")
