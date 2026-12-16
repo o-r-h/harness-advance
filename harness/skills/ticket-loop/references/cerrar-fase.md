@@ -10,8 +10,9 @@ propuesta igual, indicando la fase cerrada:
 1. Invoca al **subagente `reflector`, con contexto aislado** y con el modelo que diga
    `CLI modelo-agente reflector` (si no imprime nada, sin `model`). Dale: la fase de
    `plan.json`; el `historial_fallos` completo; el `checks.json` y el
-   `veredicto.json` de **cada** `intento_N`; el resultado de la prueba manual y, si
-   existe, el `prueba_asistida.md` de cada intento; y
+   `veredicto.json` de **cada** `intento_N` y, si existe, su `ensayos.json` (lo que
+   el ejecutor corrigió ensayando antes de entregar); el resultado de la prueba
+   manual y, si existe, el `prueba_asistida.md` de cada intento; y
    `.claude/biblioteca/INDEX.md` si existe. **No le pases tu conversación con el
    ejecutor**: igual que el escéptico, un reflector que leyó el razonamiento ya
    está contaminado.

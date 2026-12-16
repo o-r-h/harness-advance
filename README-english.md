@@ -62,7 +62,8 @@ Rules that sustain it:
   who decides whether to reopen it with `/fase-reabrir`.
 - **An attempt is not spent on what a script already knows**: before delivering, the executor
   rehearses the checks (`run-checks --ensayo`, up to 3 times per attempt) without spending an
-  attempt. And if the same check fails in two deliveries in a row, the CLI escalates the phase
+  attempt. What it fixes there is kept and reaches the reflector: it cost nothing, but it is
+  still learned from. And if the same check fails in two deliveries in a row, the CLI escalates the phase
   without waiting for the attempts to run out: insisting was not fixing it.
 - **State lives on disk, not in the conversation**: `/estado` reports the plan, each phase,
   whose turn it is and the next step, reading only `.harness/`. In Claude Code a new
@@ -311,7 +312,9 @@ opening each state file.
 
 - **Found (`Encontrado`):** each failure, in which attempt, and who caught it: the
   checks (with their id), the skeptic (with its model), or you in the manual test
-  (with the step).
+  (with the step). Separately, what the executor caught while rehearsing and fixed
+  before delivering: it spent no attempt, but the reflector still gets it, so a clean
+  delivery does not erase the error.
 - **Fixed (`Corregido`):** which files changed between one attempt and the next.
 - **Learned (`Aprendido`):** the phase's findings, their state, and whether their
   piece already exists.

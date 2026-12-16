@@ -22,6 +22,7 @@ RESULTADOS_PRUEBA = frozenset({"ok", "fallo", "pendiente", "na"})
 # Ensayos de `run-checks --ensayo` por intento, y dónde queda el último.
 MAX_ENSAYOS = 3
 ARCHIVO_ENSAYO = "ensayo.json"
+ARCHIVO_ENSAYOS = "ensayos.json"
 # Lo que el probador puede decir de un paso. Solo `falla` devuelve la fase a corrección,
 # y a lo sumo MAX_DEVOLUCIONES_PROBADOR veces por fase: pasado eso decide el humano.
 RESULTADOS_PROBADOR = frozenset({"pasa", "falla", "simulado", "no ejecutado", "bloqueado"})

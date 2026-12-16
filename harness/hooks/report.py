@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import biblioteca, contracts, curacion, harness, piezas, senales  # noqa: E402
+from lib import biblioteca, contracts, curacion, ensayos, harness, piezas, senales  # noqa: E402
 
 # Lo que puede salir al leer o interpretar un archivo a mano o de una versión vieja.
 _ERRORES_DE_LECTURA = (OSError, ValueError, KeyError, TypeError, AttributeError)
@@ -176,8 +176,10 @@ def _piezas(project_root: Path) -> dict:
             if not isinstance(agente, dict):
                 continue
             clave = f"{agente.get('nombre', '?')} {piezas.etiqueta(agente)}"
-            fila = por_version.setdefault(clave, {"intentos": 0, "fallos": {}})
+            fila = por_version.setdefault(clave, {"intentos": 0, "fallos": {},
+                                                  "ensayando": 0})
             fila["intentos"] += 1
+            fila["ensayando"] += len(ensayos.corregidos(ruta.parent))
             estado = harness.read_json(ruta.parent.parent / "fase_state.json")
             for fallo in estado.get("historial_fallos") or []:
                 if fallo.get("intento") == numero:
@@ -224,6 +226,7 @@ def agregar(project_root: Path) -> dict:
     pausas_por_fase: dict[str, int] = {}
     reaperturas_por_fase: dict[str, int] = {}
     reglas: dict[str, int] = {}
+    corregido_ensayando: dict[str, int] = {}
     repetidos: list[dict] = []
     propuestos: list[dict] = []
     rechazados: list[dict] = []
@@ -270,6 +273,11 @@ def agregar(project_root: Path) -> dict:
                         clave = str(check.get("id", "?"))
                         reglas[clave] = reglas.get(clave, 0) + 1
 
+            for archivo in _listar(project_root, carpeta, ilegibles,
+                                   f"intento_*/{ensayos.ARCHIVO}"):
+                for clave in ensayos.corregidos(archivo.parent):
+                    corregido_ensayando[clave] = corregido_ensayando.get(clave, 0) + 1
+
             archivo = carpeta / "hallazgos.json"
             if archivo.is_file():
                 datos = _leer_json(project_root, archivo, contracts.validate_hallazgos,
@@ -311,6 +319,7 @@ def agregar(project_root: Path) -> dict:
             "origen_de_fallos": origen_de_fallos, "pausas_por_fase": pausas_por_fase,
             "reaperturas_por_fase": reaperturas_por_fase,
             "reglas_mas_violadas": reglas,
+            "corregido_ensayando": corregido_ensayando,
             "rechazos_repetidos_del_esceptico": repetidos,
         },
         "curacion": curacion_datos,
@@ -419,6 +428,10 @@ def _seccion_fases(datos: dict) -> list[str]:
     if f["origen_de_fallos"]:
         lineas.append("  Origen de los fallos: " + ", ".join(
             f"{k} {_veces(v)}" for k, v in sorted(f["origen_de_fallos"].items())))
+    if f["corregido_ensayando"]:
+        orden = sorted(f["corregido_ensayando"].items(), key=lambda kv: (-kv[1], kv[0]))
+        lineas.append("  Corregido ensayando (no gastó intento): " + ", ".join(
+            f"{k} {_veces(v)}" for k, v in orden))
     if f["pausas_por_fase"]:
         lineas.append("  Pausas: " + ", ".join(
             f"{k} {_veces(v)}" for k, v in sorted(f["pausas_por_fase"].items())))
@@ -447,8 +460,10 @@ def _seccion_piezas(datos: dict) -> list[str]:
         lineas.append("  Por versión del agente ejecutor:")
         for clave, fila in p["por_version_del_agente"].items():
             fallos = ", ".join(f"{k} {_veces(v)}" for k, v in sorted(fila["fallos"].items()))
+            ensayando = (f" · corregido ensayando: {fila['ensayando']}"
+                         if fila.get("ensayando") else "")
             lineas.append(f"    {clave}: {fila['intentos']} intento(s) — "
-                          f"{'fallos: ' + fallos if fallos else 'sin fallos'}")
+                          f"{'fallos: ' + fallos if fallos else 'sin fallos'}{ensayando}")
         lineas.append("  Compara los fallos de una versión con los de la siguiente: es lo "
                       "que dice si el cambio sirvió.")
     return lineas

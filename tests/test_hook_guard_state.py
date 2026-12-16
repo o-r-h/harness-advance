@@ -94,7 +94,8 @@ class TestElEstadoLoEscribeSoloElCli(ConProyecto):
                      self.fase / "base_sucios" / "src" / "x.cs",
                      self.intento / "checks.json", self.intento / "veredicto.json",
                      self.intento / "cambio.diff", self.intento / "piezas.json",
-                     self.intento / "ensayo.json", self.intento / "probador.json"):
+                     self.intento / "ensayo.json", self.intento / "ensayos.json",
+                     self.intento / "probador.json"):
             with self.subTest(archivo=ruta.name):
                 self.assertBloquea(self.editar(ruta))
 
