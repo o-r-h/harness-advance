@@ -173,11 +173,14 @@ class TestFusionQueFallaAMitad(Base):
         biblioteca.registrar_falla(self.root, REF_B, "ISR-2/fase_1/h1", "b falló", "02-11-2026")
         biblioteca.registrar_falla(self.root, REF_C, "ISR-3/fase_1/h1", "c falló", "02-11-2026")
         self.proponer(_fusionar(refs=(REF_A, REF_B, REF_C)))
-        bloqueado = biblioteca.entrada_path(self.root, REF_C)
+        # Resuelta: el CLI resuelve el proyecto, y la carpeta temporal puede venir en su
+        # forma corta de Windows (`RUNNER~1` en GitHub Actions). Sin resolver, la ruta
+        # no coincide, el bloqueo no ocurre y el test pasa o falla por otra cosa.
+        bloqueado = biblioteca.entrada_path(self.root, REF_C).resolve()
         original = Path.unlink
 
         def unlink(self_, *a, **k):
-            if self_ == bloqueado:
+            if self_.resolve() == bloqueado:
                 raise PermissionError("archivo en uso")
             return original(self_, *a, **k)
 
