@@ -356,6 +356,13 @@ class TestAgenteReflector(unittest.TestCase):
         self.assertEqual(campos.get("name"), "reflector")
         self.assertIn("description", campos)
 
+    def test_los_ensayos_son_evidencia(self):
+        """Un fallo corregido ensayando no gastó intento, pero ocurrió: si el reflector
+        no lo recibe, la biblioteca no aprende de las fases que entregan limpio."""
+        self.assertIn("ensayos.json", self.texto)
+        cierre = leer("harness", "skills", "ticket-loop", "references", "cerrar-fase.md")
+        self.assertIn("ensayos.json", cierre)
+
     def test_nombra_cada_componente_y_dimension(self):
         for valor in sorted(COMPONENTES | DIMENSIONES):
             with self.subTest(valor=valor):

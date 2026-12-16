@@ -286,6 +286,78 @@ class TestFotoPorIntento(Base):
         self.assertIn("- intento 2: agent-x v2 ·", texto)
 
 
+class TestEnsayos(Base):
+    """Lo que el ejecutor corrige ensayando no gasta intento, pero ocurrió: queda en
+    `ensayos.json` para el reflector, en el cierre y en el reporte."""
+
+    def ensayar_corregir_y_entregar(self) -> None:
+        self.abrir()
+        self.ejecutor("modulo.txt", "leer\nTODO: validar\n")
+        self.cli("run-checks", "--ensayo", codigo=1)
+        self.ejecutor("modulo.txt", "leer\n")
+        self.cli("run-checks", "--ensayo")
+        self.cli("run-checks")
+        self.veredicto(1, True)
+        self.cli("record-manual", "--resultado", "ok")
+
+    def test_cada_ensayo_queda_guardado_no_solo_el_ultimo(self):
+        self.ensayar_corregir_y_entregar()
+        intento = harness.intento_dir(self.root, T, "fase_1", 1)
+        guardado = harness.read_json(intento / "ensayos.json")
+        self.assertEqual([(e["numero"], e["resultado"]) for e in guardado["ensayos"]],
+                         [(1, "fallo"), (2, "ok")])
+        self.assertEqual([c["id"] for c in guardado["ensayos"][0]["checks"]], ["no_todo"])
+        self.assertEqual(harness.read_json(intento / "ensayo.json")["numero"], 2)
+
+    def test_el_cierre_dice_lo_que_se_corrigio_ensayando(self):
+        self.ensayar_corregir_y_entregar()
+        texto = self.texto()
+        self.assertNotIn("Ningún fallo registrado", texto)
+        self.assertIn("Ningún intento rechazado", texto)
+        self.assertIn("Atrapado ensayando, sin gastar intento", texto)
+        self.assertRegex(texto, r"\| 1 \| 1 \| no_todo \| .*TODO.* \| corregido \|")
+        d = cierre.datos(self.root, T, "fase_1")
+        self.assertEqual([(e["intento"], e["id"], e["ensayos"], e["entrega"])
+                          for e in d["ensayando"]], [(1, "no_todo", [1], "corregido")])
+        self.assertEqual(d["encontrado"], [])
+
+    def test_lo_que_el_ensayo_aviso_y_se_entrego_igual(self):
+        self.abrir()
+        self.ejecutor("modulo.txt", "leer\nTODO\n")
+        self.cli("run-checks", "--ensayo", codigo=1)
+        self.cli("run-checks", codigo=1)
+        self.ejecutor("modulo.txt", "leer\n")
+        self.cli("run-checks")
+        self.veredicto(2, True)
+        self.cli("record-manual", "--resultado", "ok")
+        texto = self.texto()
+        self.assertIn("| 1 | checks (no_todo) |", texto)
+        self.assertRegex(texto, r"\| 1 \| 1 \| no_todo \| .* \| volvió a fallar \|")
+
+    def test_con_ensayos_limpios_el_cierre_no_cambia(self):
+        self.abrir()
+        self.ejecutor("modulo.txt", "leer\n")
+        self.cli("run-checks", "--ensayo")
+        self.cli("run-checks")
+        self.veredicto(1, True)
+        self.cli("record-manual", "--resultado", "ok")
+        texto = self.texto()
+        self.assertIn("Ningún fallo registrado", texto)
+        self.assertNotIn("ensayando", texto)
+
+    def test_el_reporte_cuenta_lo_corregido_ensayando(self):
+        self.ensayar_corregir_y_entregar()
+        datos = report.agregar(self.root)
+        self.assertEqual(datos["fases"]["corregido_ensayando"], {"no_todo": 1})
+        self.assertEqual(datos["fases"]["origen_de_fallos"], {})
+        self.assertEqual(datos["piezas"]["por_version_del_agente"], {
+            "agent-x sin versión": {"intentos": 1, "fallos": {}, "ensayando": 1}})
+        texto = report.render(datos)
+        self.assertIn("  Corregido ensayando (no gastó intento): no_todo 1×", texto)
+        self.assertIn("    agent-x sin versión: 1 intento(s) — sin fallos · "
+                      "corregido ensayando: 1", texto)
+
+
 class TestReporte(Base):
     def test_fallos_por_version_del_agente(self):
         self.cli("registrar-pieza", "--pieza", AGENTE, "--nota", "inicial")
@@ -299,8 +371,8 @@ class TestReporte(Base):
 
         datos = report.agregar(self.root)["piezas"]
         self.assertEqual(datos["por_version_del_agente"], {
-            "agent-x v1": {"intentos": 1, "fallos": {"check": 1}},
-            "agent-x v2": {"intentos": 1, "fallos": {}}})
+            "agent-x v1": {"intentos": 1, "fallos": {"check": 1}, "ensayando": 0},
+            "agent-x v2": {"intentos": 1, "fallos": {}, "ensayando": 0}})
         self.assertEqual([(p["ruta"], p["etiqueta"]) for p in datos["actuales"]],
                          [(AGENTE, "v2")])
 

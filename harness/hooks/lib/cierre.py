@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import biblioteca, harness, piezas
+from . import biblioteca, ensayos, harness, piezas
 
 ARCHIVO = "cierre.md"
 _ERRORES = (OSError, ValueError, KeyError, TypeError, AttributeError)
@@ -81,6 +81,7 @@ def _leer_intento(carpeta: Path) -> dict:
             "checks": _json(carpeta / "checks.json"),
             "veredicto": _json(carpeta / "veredicto.json"),
             "piezas": _json(carpeta / piezas.ARCHIVO),
+            "ensayando": ensayos.encontrado(carpeta),
             "resultado_md": (carpeta / "resultado.md").is_file(),
             "prueba_asistida_md": (carpeta / "prueba_asistida.md").is_file()}
 
@@ -94,7 +95,8 @@ def _intentos(carpeta_fase: Path) -> dict[int, dict]:
     return encontrados
 
 
-_INTENTO_VACIO = {"checks": {}, "veredicto": {}, "piezas": {}, "resultado_md": False,
+_INTENTO_VACIO = {"checks": {}, "veredicto": {}, "piezas": {}, "ensayando": [],
+                  "resultado_md": False,
                   "prueba_asistida_md": False}
 
 
@@ -165,6 +167,9 @@ def datos(project_root: Path, ticket_id: str, fase_id: str) -> dict:
             item["implementada"] = (entrada or {}).get("implementada") or ""
         aprendido.append(item)
 
+    ensayando = [{"intento": n, **fila}
+                 for n, i in sorted(intentos.items()) for fila in i["ensayando"]]
+
     fotos = [{"intento": n, "texto": _texto_piezas(i["piezas"])}
              for n, i in sorted(intentos.items()) if _texto_piezas(i["piezas"])]
 
@@ -179,7 +184,8 @@ def datos(project_root: Path, ticket_id: str, fase_id: str) -> dict:
         "reaperturas": [{"intento": r.get("intento"),
                          "motivo": _una_linea(r.get("motivo", ""))}
                         for r in estado.get("reaperturas") or [] if isinstance(r, dict)],
-        "encontrado": encontrado, "corregido": corregido, "aprendido": aprendido,
+        "encontrado": encontrado, "ensayando": ensayando,
+        "corregido": corregido, "aprendido": aprendido,
         "hallazgos_registrados": bool(hallazgos),
         "piezas_por_intento": fotos,
         "piezas_modificadas": piezas.cambios_de(raiz, f"{ticket_id}/{fase_id}/"),
@@ -189,6 +195,34 @@ def datos(project_root: Path, ticket_id: str, fase_id: str) -> dict:
 def _lista(archivos: list[str], tope: int = 12) -> str:
     visibles = ", ".join(f"`{a}`" for a in archivos[:tope])
     return visibles + (f" y {len(archivos) - tope} más" if len(archivos) > tope else "")
+
+
+_ENTREGA = {"corregido": "corregido", "volvio_a_fallar": "volvió a fallar",
+            "sin_entregar": "sin entregar"}
+
+
+def _lineas_encontrado(d: dict) -> list[str]:
+    lineas = []
+    if d["encontrado"]:
+        lineas += ["| Intento | Quién lo atrapó | Qué |", "|---|---|---|"]
+        lineas += [f"| {e['intento']} | {e['quien']} | {e['que'].replace('|', '/')} |"
+                   for e in d["encontrado"]]
+    elif d["ensayando"]:
+        lineas.append("Ningún intento rechazado: ni los checks al entregar, ni el "
+                      "escéptico, ni la prueba manual.")
+    else:
+        lineas.append("Ningún fallo registrado: ni los checks, ni el escéptico, ni la "
+                      "prueba manual rechazaron un intento.")
+    if d["ensayando"]:
+        # Lo que el ejecutor vio y arregló antes de entregar: no costó intento, pero
+        # es el mismo error que habría costado uno.
+        lineas += ["", "Atrapado ensayando, sin gastar intento "
+                       "(`intento_N/ensayos.json`):", "",
+                   "| Intento | Ensayo | Check | Qué | Al entregar |", "|---|---|---|---|---|"]
+        lineas += [f"| {e['intento']} | {', '.join(str(n) for n in e['ensayos'])} | "
+                   f"{e['id']} | {_una_linea(e['que']).replace('|', '/')} | "
+                   f"{_ENTREGA.get(e['entrega'], e['entrega'])} |" for e in d["ensayando"]]
+    return lineas
 
 
 def _lineas_corregido(d: dict) -> list[str]:
@@ -270,14 +304,7 @@ def render(d: dict) -> str:
         lineas += [f"- Reabierta por el humano para el intento {r['intento']}: {r['motivo']}"
                    for r in d["reaperturas"]] + [""]
     lineas += ["Hoja derivada: la rearma el CLI desde el estado de la fase. No se edita.", "",
-               "## Encontrado", ""]
-    if d["encontrado"]:
-        lineas += ["| Intento | Quién lo atrapó | Qué |", "|---|---|---|"]
-        lineas += [f"| {e['intento']} | {e['quien']} | {e['que'].replace('|', '/')} |"
-                   for e in d["encontrado"]]
-    else:
-        lineas.append("Ningún fallo registrado: ni los checks, ni el escéptico, ni la "
-                      "prueba manual rechazaron un intento.")
+               "## Encontrado", "", *_lineas_encontrado(d)]
     lineas += ["", "## Corregido", "", *_lineas_corregido(d),
                "", "## Aprendido", "", *_lineas_aprendido(d),
                "", "## Piezas", "", *_lineas_piezas(d)]

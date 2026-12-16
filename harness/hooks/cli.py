@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import (ajustes, anfitrion, biblioteca, checks, cierre as lib_cierre, contracts,
-                 curacion as lib_curacion, doctor, gitdiff,
+                 curacion as lib_curacion, doctor, ensayos, gitdiff,
                  hallazgos as lib_hallazgos,  # noqa: E402
                  harness, piezas as lib_piezas, plan_aprobado, plugins, prueba_asistida,
                  anclajes, auditoria_plan,
@@ -625,6 +625,8 @@ def _cerrar_ensayo(destino: Path, resultado: dict, numero: int, tope: int,
     """Un ensayo dice lo mismo que diría la entrega y no mueve nada: ni el intento, ni
     el estado de la fase, ni el `checks.json` que juzga el escéptico."""
     harness.write_json(destino / ARCHIVO_ENSAYO, {**resultado, "numero": numero})
+    # El último es para el ejecutor; el historial, para el reflector y el cierre.
+    ensayos.agregar(destino, resultado, numero)
     print(f"ENSAYO {numero}/{tope}: {resultado['resultado']} — {len(bloqueantes)} "
           f"error(es) bloqueante(s); no se gastó intento ni se entregó la fase → "
           f"{destino / ARCHIVO_ENSAYO}")

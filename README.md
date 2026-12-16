@@ -76,6 +76,7 @@ Reglas que lo sostienen:
   que decide si la reabre con `/fase-reabrir`.
 - **Un intento no se gasta en lo que un script ya sabe**: antes de entregar, el ejecutor
   ensaya los checks (`run-checks --ensayo`, hasta 3 veces por intento) sin gastar intento.
+  Lo que corrige ahí queda guardado y llega al reflector: no costó, pero se aprende de ello.
   Y si el mismo check falla en dos entregas seguidas, el CLI escala la fase sin esperar
   a que se agoten: insistir no lo estaba arreglando.
 - **El estado está en disco, no en la conversación**: `/estado` dice el plan, cada fase,
@@ -317,7 +318,9 @@ Cuando una fase queda aprobada o escala, el CLI escribe
 abrir cada archivo de estado.
 
 - **Encontrado:** cada fallo, en qué intento y quién lo atrapó: los checks (con su
-  id), el escéptico (con su modelo) o tú en la prueba manual (con el paso).
+  id), el escéptico (con su modelo) o tú en la prueba manual (con el paso). Y aparte,
+  lo que el ejecutor atrapó ensayando y corrigió antes de entregar: no gastó intento,
+  pero el reflector lo recibe igual, para que una entrega limpia no borre el error.
 - **Corregido:** qué archivos cambiaron entre un intento y el siguiente.
 - **Aprendido:** los hallazgos de la fase, su estado y si su pieza ya existe.
 - **Piezas:** con qué versión del agente y de las reglas corrió, y qué versiones

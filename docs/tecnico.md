@@ -196,6 +196,7 @@ aceptan `--project <ruta>`; si no se indica, se usa el proyecto del directorio a
         └── intento_1/
             ├── resultado.md           lo que hizo el ejecutor, con evidencia
             ├── ensayo.json            el último ensayo de checks del ejecutor (no cuenta)
+            ├── ensayos.json           todos los ensayos del intento: lo que se corrigió antes de entregar
             ├── checks.json            hechos de los scripts
             ├── piezas.json            con qué versión del agente, reglas y checks corrió
             ├── cambio.diff            el diff de la fase, escrito por run-checks
@@ -369,7 +370,7 @@ terminal (una redirección, `sed -i`, `rm`, `mv`, `tee`, `Set-Content`, un
 `write_text`…): `current.json`, `humano.json`, `ticket_context.json`,
 `ticket_state.json`, `plan_aprobado.json`, `auditoria_plan.json`, `fase_state.json`,
 `base.json`, `base_sucios/`, `hallazgos.json`, `curacion.json`, `cierre.md`,
-`checks.json`, `ensayo.json`, `probador.json`, `piezas.json`, `cambio.diff` y `veredicto.json`, dentro de `.harness/`;
+`checks.json`, `ensayo.json`, `ensayos.json`, `probador.json`, `piezas.json`, `cambio.diff` y `veredicto.json`, dentro de `.harness/`;
 todo `.claude/biblioteca/`, y `.claude/ajustes.json`. `ticket.md` queda protegido desde que su plan está
 aprobado. Lo que el agente escribe para entregarle algo al CLI tiene otro nombre
 (`*_entrada.json`, `propuesta_*.json`, `plan.json`, `resultado.md`) y no se toca.
@@ -623,7 +624,11 @@ Una fase también escala antes de agotar los intentos cuando el mismo check
 bloqueante hace fallar dos entregas seguidas: lo decide `run-checks` comparando los
 ids contra el `checks.json` del intento anterior. Para que eso no castigue un
 descuido, el ejecutor puede ensayar antes de entregar (`run-checks --ensayo`), que
-no cuenta. Los rechazos del escéptico y de la prueba manual no se comparan así: su
+no cuenta. Que no cuente como intento no lo borra: cada ensayo queda en
+`intento_N/ensayos.json`, el reflector lo recibe como evidencia, `cierre.md` lista lo
+"atrapado ensayando" con cómo quedó al entregar, y `report` cuenta lo corregido así,
+en total y por versión del agente. Sin eso, una fase que entrega limpia porque
+ensayó antes no dejaría de qué aprender. Los rechazos del escéptico y de la prueba manual no se comparan así: su
 razón es texto, y ahí la regla de parada sigue siendo criterio del orquestador.
 
 Los contratos están en `harness/hooks/lib/contracts.py` y
