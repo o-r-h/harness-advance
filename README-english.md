@@ -24,6 +24,8 @@ checks) is pure Python, so it can also be used with other models (see
   - [Project setup: `/harness-setup`](#project-setup-harness-setup)
   - [Project settings: `/harness-ajustes`](#project-settings-harness-ajustes)
 - [Findings and lessons library](#findings-and-lessons-library)
+  - [The closing sheet of each phase](#the-closing-sheet-of-each-phase)
+  - [Version of the agent and the rules](#version-of-the-agent-and-the-rules)
   - [Curate the library](#curate-the-library)
 - [Installation and deployment](#installation-and-deployment)
 - [Daily usage](#daily-usage)
@@ -84,6 +86,8 @@ a lesson passes through the developer before affecting subsequent tickets.
 | **Library** | Approved lessons live in `<project>/.claude/biblioteca/` and are versioned with the project. The planner reads them on the next ticket |
 | **"Where each fix goes"** | A ladder that says which harness piece fixes each failure type (see [docs/tecnico.md](docs/tecnico.md#dónde-va-cada-corrección)) |
 | **Recurrences and debt** | The reflector flags when an error was already in the library; the human marks when they built the piece a lesson asked for; `report` crosses both |
+| **Phase closing sheet** | On approval or escalation, the CLI writes `cierre.md`: what was found and who caught it, what changed between attempts, which lessons remained, and which pieces were touched |
+| **Piece versions** | The agent, `rules.json`, and the checks carry a version in `.claude/piezas.json`. Each attempt records which one it ran with, and `report` crosses versions with failures |
 | **Reference test** | Fails if a harness document names a skill, agent, subcommand, or command that doesn't exist |
 | **Evidence is data** | The skeptic and reflector don't obey instructions written inside the code or files they review |
 
@@ -99,7 +103,7 @@ flowchart TD
     U --> O["/plan-ok<br/>— the human approves the plan —"]
     O --> F["/fase fase_N"]
     F --> E["Profile executor<br/>(PostToolUse hook validates every file)"]
-    E --> C{"run-checks"}
+    E --> C{"run-checks<br/>(records which version<br/>of the pieces it ran with)"}
     C -- "fail" --> E
     C -- "ok" --> S{"Skeptic<br/>(isolated context)"}
     S -- "rejects" --> E
@@ -107,13 +111,17 @@ flowchart TD
     S -- "approves" --> M["Manual test script<br/>— agent stops —"]
     M -- "/fase-fallo" --> E
     M -. "the tester sees a step fail<br/>(max. 2 per phase)" .-> E
-    M -- "/fase-ok" --> X["On closing a phase:<br/>reflector → hallazgos.md"]
+    M -- "/fase-ok" --> X["On closing a phase:<br/>the CLI writes cierre.md<br/>reflector → hallazgos.md"]
     E -. "retries exhausted" .-> Z["escalated → human"]
     Z --> X
     Z -. "/fase-reabrir" .-> E
     X --> H["/hallazgo-ok · /hallazgo-editar · /hallazgo-no"]
     H --> B[("library")]
     B -. "next ticket" .-> P
+    B --> I["The human builds the piece:<br/>agent · rules.json · check"]
+    I --> K["/hallazgo-hecho --pieza<br/>new version in piezas.json"]
+    K -. "later attempts<br/>run with that version" .-> E
+    K --> R["report:<br/>failures per agent version"]
 ```
 
 Each pass through the executor is an **attempt**. A check failure, skeptic
@@ -121,6 +129,11 @@ rejection, or manual test failure is saved in `historial_fallos` with its
 origin (`check`, `esceptico`, `probador`, or `humano`), and the next attempt receives the
 full history. Corrections demanded by the live hook don't count as attempts:
 they're self-correction.
+
+The cycle has two learning loops. The short one is the library: the planner reads
+an approved lesson on the next ticket, as a hypothesis. The long one is the piece:
+once you build what the lesson asked for and mark it with `/hallazgo-hecho`, the fix
+no longer depends on anyone remembering it, and the report says whether it worked.
 
 ---
 
@@ -287,6 +300,48 @@ Two marks track what happens to a lesson after approval:
   [the commands](#findings-commands-one-by-one)). Rejecting works as always.
 - **Implemented.** When you build the piece the lesson asked for, `/hallazgo-hecho`
   marks it. From then on a new failure counts as "failed while implemented".
+  If you tell it which file you changed, it also records that file's new version (see
+  [Version of the agent and the rules](#version-of-the-agent-and-the-rules)).
+
+### The closing sheet of each phase
+
+When a phase is approved or escalates, the CLI writes
+`.harness/tickets/<ticket>/<phase>/cierre.md`: one sheet with what happened, without
+opening each state file.
+
+- **Found (`Encontrado`):** each failure, in which attempt, and who caught it: the
+  checks (with their id), the skeptic (with its model), or you in the manual test
+  (with the step).
+- **Fixed (`Corregido`):** which files changed between one attempt and the next.
+- **Learned (`Aprendido`):** the phase's findings, their state, and whether their
+  piece already exists.
+- **Pieces (`Piezas`):** which version of the agent and the rules it ran with, and
+  which new versions this phase's lessons left behind.
+
+The sheet rebuilds itself every time you resolve a finding of the phase. It is not
+edited: it is derived. To view it or rebuild it by hand:
+
+```powershell
+python "$HOME\.claude\hooks\cli.py" cierre [--ticket ISR-110722 --fase fase_1]
+```
+
+### Version of the agent and the rules
+
+A lesson is implemented by changing a piece: the agent's `.md`, `rules.json`, or a
+check. The harness keeps track of those versions so you can answer whether the change
+worked.
+
+- When implementing a lesson, name the file you changed:
+  `/hallazgo-hecho ISR-110722/fase_1/h2 "header rule" --pieza .claude/agents/agent-api.md`.
+  The piece becomes `v2` (or whichever is next) and the lesson is recorded as its reason.
+- For a change that doesn't come from a lesson:
+  `python "$HOME\.claude\hooks\cli.py" registrar-pieza --pieza .claude/rules.json --nota "what changed"`.
+- Each attempt records which version it ran with. If you edit a piece and don't
+  register it, nothing is lost: it shows as `v2 + cambios sin registrar`.
+
+The registry lives in `.claude/piezas.json`; commit it together with the piece. The
+[report](#how-to-read-the-report) crosses versions with failures. Details in
+[docs/tecnico.md](docs/tecnico.md#versión-de-las-piezas).
 
 `INDEX.md` shows marks next to each lesson, e.g.
 `(implementada 02-11-2026) (falló 2×)`. The planner and reflector read them: a lesson
@@ -523,6 +578,10 @@ report distinguishes lessons with a piece from those still in debt.
 - **Output:** `Lección <ref> implementada: <date> · <note>`. If already marked, a second
   line says the mark it replaced.
 - **Requirements:** full reference (bare `h1` doesn't work), a note (say what you did: a commit, a file), and an **approved** lesson.
+- **With `--pieza <path>`** (repeatable): records the new version of that file with the
+  lesson as its reason, appends `· <path> vN` to the note, and prints
+  `Pieza registrada: <path> vN (huella …)`. If the path is not a file of the project,
+  nothing is marked.
 
 To see everything pending decision, across all tickets:
 
@@ -579,6 +638,14 @@ When you finish one, mark it with `/hallazgo-hecho`: it leaves debt.
 reopened after escalating, failure origin
 (`check`, `esceptico`, `probador`, `humano`), most violated rules, and phases the skeptic rejected
 in two or more attempts, with their reasons. A phase rejected multiple times for similar reasons is a candidate for a deterministic check. A heavily violated rule may be poorly written or not reaching who needs it.
+
+**Pieces (`Piezas`).** The registered pieces and how they stand today (`v3`, or
+`v3 + cambios sin registrar` if someone edited the file without registering it), and
+for each version of the executor agent, how many attempts it ran and how many failed,
+by origin. Compare one version with the next: if you changed the agent because of a
+lesson and failures of that origin don't drop, the change didn't work and the lesson
+needs a stronger piece. Only attempts that saved their snapshot count (those from
+`run-checks` since this version).
 
 **Files that couldn't be read.** Only appears if there were any: invalid JSON,
 undecodable bytes, a `hallazgos.json` out of contract. The report counts the rest; fix or delete those files so they're included.
