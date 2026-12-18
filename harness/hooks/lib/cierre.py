@@ -76,6 +76,17 @@ def _diferencia(antes: dict, despues: dict) -> dict:
             "quitados": sorted(set(antes) - set(despues))}
 
 
+def texto_de_cambios(antes: dict, despues: dict) -> str:
+    """En una línea, qué archivos cambió una entrega respecto a la anterior, con las
+    mismas palabras que la sección «Corregido» del cierre."""
+    cambios = _diferencia(antes, despues)
+    partes = [f"{titulo}: {', '.join(cambios[clave])}"
+              for titulo, clave in (("cambió", "cambiados"), ("nuevo", "nuevos"),
+                                    ("ya no forma parte del cambio", "quitados"))
+              if cambios[clave]]
+    return "; ".join(partes) or "el código quedó igual que en el intento anterior"
+
+
 def _leer_intento(carpeta: Path) -> dict:
     return {"numero": int(carpeta.name.split("_", 1)[1]),
             "checks": _json(carpeta / "checks.json"),
@@ -201,11 +212,18 @@ _ENTREGA = {"corregido": "corregido", "volvio_a_fallar": "volvió a fallar",
             "sin_entregar": "sin entregar"}
 
 
+def _celda(texto: str) -> str:
+    """El texto dentro de una celda de tabla. La barra se escapa, no se cambia por otro
+    signo: lo que se cita (la razón de un rechazo, el detalle de un check) tiene que
+    leerse igual que en el estado."""
+    return str(texto).replace("|", "\\|")
+
+
 def _lineas_encontrado(d: dict) -> list[str]:
     lineas = []
     if d["encontrado"]:
         lineas += ["| Intento | Quién lo atrapó | Qué |", "|---|---|---|"]
-        lineas += [f"| {e['intento']} | {e['quien']} | {e['que'].replace('|', '/')} |"
+        lineas += [f"| {e['intento']} | {e['quien']} | {_celda(e['que'])} |"
                    for e in d["encontrado"]]
     elif d["ensayando"]:
         lineas.append("Ningún intento rechazado: ni los checks al entregar, ni el "
@@ -220,7 +238,7 @@ def _lineas_encontrado(d: dict) -> list[str]:
                        "(`intento_N/ensayos.json`):", "",
                    "| Intento | Ensayo | Check | Qué | Al entregar |", "|---|---|---|---|---|"]
         lineas += [f"| {e['intento']} | {', '.join(str(n) for n in e['ensayos'])} | "
-                   f"{e['id']} | {_una_linea(e['que']).replace('|', '/')} | "
+                   f"{e['id']} | {_celda(_una_linea(e['que']))} | "
                    f"{_ENTREGA.get(e['entrega'], e['entrega'])} |" for e in d["ensayando"]]
     return lineas
 

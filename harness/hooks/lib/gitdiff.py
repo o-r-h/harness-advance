@@ -264,9 +264,11 @@ def diff_de_fase(project_root: Path, relativos: list[str], base: dict | None = N
     return "\n".join(partes) + ("\n" if partes else "")
 
 
-def archivos_rastreados(project_root: Path) -> list[str] | None:
-    """Rutas que git rastrea bajo project_root, relativas a él; None sin git usable."""
-    salida = _git(Path(project_root), "ls-files", "-z", crudo=True)
+def archivos_del_proyecto(project_root: Path) -> list[str] | None:
+    """Lo rastreado más lo nuevo que git no ignora, relativo a project_root; None sin
+    git usable. Un archivo recién creado existe aunque todavía no tenga commit."""
+    salida = _git(Path(project_root), "ls-files", "-z", "--cached", "--others",
+                  "--exclude-standard", crudo=True)
     if salida is None or salida.returncode != 0:
         return None
     return [_decodificar_con_respaldo(r) for r in salida.stdout.split(b"\0") if r]

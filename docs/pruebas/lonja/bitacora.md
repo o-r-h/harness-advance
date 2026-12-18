@@ -4,7 +4,7 @@ Primera prueba del harness fuera de un proyecto de trabajo. Este documento se ll
 mientras la prueba ocurre: cada entrada dice lo que pasó ese día, con sus números. Las
 conclusiones se escriben al final, a partir de lo anotado aquí.
 
-Estado: **prueba terminada**: los seis tickets cerrados, los dos controles hechos y las conclusiones escritas. La pregunta 2 quedó sin medir · última entrada: 18-12-2026
+Estado: **prueba terminada**: los seis tickets cerrados, los dos controles hechos y las conclusiones escritas. La pregunta 2 quedó sin medir. Los nueve hallazgos del harness que quedaron abiertos se corrigieron después · última entrada: 18-12-2026
 
 El diseño completo está en [plan.md](plan.md).
 
@@ -67,16 +67,16 @@ resultado aunque no tengan que ver con el juego.
 |---|---|---|---|---|
 | 1 | 16-12-2026 | Lo que el ejecutor corregía ensayando los checks no dejaba rastro: solo se guardaba el último ensayo, así que una entrega limpia borraba el error y el reflector no tenía de qué aprender | Al diseñar la prueba, antes de correr nada: las normas de la casa se habrían cumplido en los ensayos sin que la biblioteca aprendiera | Corregido en `61071a7` y fusionado en `main` (PR #8, CI en verde en Linux, macOS y Windows): cada ensayo queda en `intento_N/ensayos.json`, el reflector lo recibe, y `cierre.md` y `report` lo cuentan. Suite: 1152 tests. Sin probar en sesión real |
 
-| 2 | 16-12-2026 | La skill genérica arma el id del ticket como `ISR-<número>` y pide "número de ticket ISR": es una convención del proyecto donde nació el harness, no de cualquier proyecto | Al escribir los checks del perfil, que necesitan saber qué ticket corre | Sin corregir. No estorba la prueba: los tickets serán `ISR-1` a `ISR-6` y los checks leen el número |
+| 2 | 16-12-2026 | La skill genérica arma el id del ticket como `ISR-<número>` y pide "número de ticket ISR": es una convención del proyecto donde nació el harness, no de cualquier proyecto | Al escribir los checks del perfil, que necesitan saber qué ticket corre | Corregido el 18-12-2026 en la rama `fix/hallazgos-prueba-lonja`: la skill pide el número y `open-ticket` arma el id con el `prefijo_ticket` que el perfil declara en `rules.json`. Un perfil que no lo declara sigue usando `ISR`, para que los proyectos ya desplegados no cambien de ids. `doctor` dice cómo se llaman los tickets |
 | 3 | 16-12-2026 | El planner lee los checks del perfil para anclar el plan, y los cita como anclajes que después recibe el ejecutor. En un proyecto real eso ayuda (anticipó cómo compara la aceptación). En esta prueba rompe un supuesto: en el ticket 2 leería `normas_casa.py` y escribiría las normas en el plan, sin que la biblioteca haya enseñado nada | Al revisar el plan del ticket 1: cita `aceptacion.py`, `pruebas.py` y `normas_casa.py` con sus líneas | Sin efecto en el ticket 1, que no tiene normas. Resuelto para la prueba: el check de las normas va empaquetado y su fuente legible quedó fuera del perfil; un test vigila que ningún archivo del perfil las diga. Falta desplegarlo, entre el ticket 1 y el 2. Sigue abierta la pregunta de fondo: si un perfil debería poder declarar checks que el planner no lee |
-| 5 | 16-12-2026 | `senales-biblioteca` dio por ausente `lonja/constantes.py`, una ruta que la lección `h2` cita y que existía en disco pero aún no estaba en git. Tras el commit dejó de marcarla | Al consultar la biblioteca recién aprobadas las lecciones, antes de guardar el código del ticket | Sin corregir. Menor: un aviso falso que dura hasta el commit, justo cuando la lección es más nueva |
-| 4 | 16-12-2026 | La guardia (`guard_state`) bloquea comandos de terminal que solo nombran un archivo de estado. Pasó dos veces: con un script que leía `auditoria_plan.json`, y con otro que escribía esta bitácora y lo mencionaba en el texto. En los dos casos dijo que el comando escribía sobre ese archivo | Al revisar el ticket 1 desde otra sesión, con los hooks ya desplegados | Sin corregir. Con las herramientas de leer y editar archivos funcionó |
-| 6 | 17-12-2026 | El escéptico no recibe `ensayos.json`. En el ticket 3 marcó como afirmación sin evidencia que el ejecutor ensayó dos veces, y el resumen al humano lo repitió como «nada de lo que guarda el harness lo respalda». El harness sí lo guarda: `ensayos.json` tiene el ensayo 1 en fallo y el 2 en verde | Al contrastar el veredicto del escéptico con los archivos del intento | Sin corregir. El arreglo del hallazgo 1 llevó los ensayos al reflector, al cierre y al reporte, pero no al escéptico |
-| 7 | 17-12-2026 | `piezas.json` saca la huella de cada check solo de su `.py` (`piezas.py:149`). Un check que lee sus datos de otro archivo, como `normas_casa` con su paquete, puede cambiar de comportamiento sin que cambie la versión de la pieza | Al leer `piezas.json` del ticket 3: lista `normas_casa.py` y no el paquete | Sin corregir. Menor, y en parte propio de esta prueba: el empaquetado es un recurso para ocultar las normas |
-| 8 | 18-12-2026 | El aviso `verificacion_tocada` (una fase que toca lo que la verifica) no cubre las pruebas del juego: el perfil `lonja` no declara `rutas_de_verificacion` en `rules.json`, así que `tests/` no cuenta. Es un descuido del perfil de esta prueba, no del núcleo. El planner del ticket 6 cree que el aviso va a saltar y lo dice en el plan. Aparte, y por diseño, el aviso se calla si el plan nombra el archivo | Al comprobar por qué el ticket 5 cambió pruebas viejas sin que `checks.json` lo marcara | Sin corregir. No se toca el perfil con la prueba en curso. En los tickets 2, 5 y 6 el plan nombra cada prueba que cambia, así que el aviso tampoco habría saltado |
-| 9 | 18-12-2026 | Un grupo de reglas que corre limpio no deja ninguna línea en `checks.json`: las reglas declarativas solo escriben cuando encuentran algo (`cli.py:704-707`), y los checks estructurales sí escriben su «ok». El escéptico del ticket 6 vio que `juego_reglas` es obligatorio y no figura en `checks.json`, y no pudo distinguir «corrió y no encontró nada» de «no corrió». Lo revisó a mano en el diff y lo anotó como afirmación sin evidencia | Al contrastar el veredicto del intento 1 del ticket 6 con `rules.json` y con el código de `run-checks` | Sin corregir. Menor: no hubo fallo sin detectar, pero el escéptico gastó trabajo en algo que el harness ya había hecho |
-| 10 | 18-12-2026 | Cada fallo de `historial_fallos` lleva un campo `correccion_aplicada` que nunca se llena: `registrar_fallo` lo acepta (`state.py:63`), pero ninguno de los cuatro comandos que registran fallos se lo pasa. En el ticket 6 el fallo del intento 1 quedó con el campo vacío aunque el intento 2 lo corrigió | Al leer `fase_state.json` después del primer rechazo de toda la prueba | Sin corregir. Menor: lo corregido sí consta en `resultado.md` del intento siguiente |
-| 11 | 18-12-2026 | `cierre.md` cambia cada `\|` por `/` en el texto del fallo, para no romper su tabla. En el ticket 6 el fallo citaba el sufijo del juego, `' \| <carta> vuelve a la mano de <J\|M>'`, y en el cierre quedó `' / <carta> vuelve a la mano de <J/M>'`: una cita que ya no es lo que dijo el escéptico | Al comparar `cierre.md` con `fase_state.json` | Sin corregir. Menor: el texto exacto sigue en `fase_state.json` |
+| 5 | 16-12-2026 | `senales-biblioteca` dio por ausente `lonja/constantes.py`, una ruta que la lección `h2` cita y que existía en disco pero aún no estaba en git. Tras el commit dejó de marcarla | Al consultar la biblioteca recién aprobadas las lecciones, antes de guardar el código del ticket | Corregido el 18-12-2026 en la rama `fix/hallazgos-prueba-lonja`: una ruta cuenta como presente si es un archivo del proyecto, rastreado o nuevo sin ignorar. Lo que git ignora sigue sin contar |
+| 4 | 16-12-2026 | La guardia (`guard_state`) bloquea comandos de terminal que solo nombran un archivo de estado. Pasó dos veces: con un script que leía `auditoria_plan.json`, y con otro que escribía esta bitácora y lo mencionaba en el texto. En los dos casos dijo que el comando escribía sobre ese archivo | Al revisar el ticket 1 desde otra sesión, con los hooks ya desplegados | Corregido el 18-12-2026 en la rama `fix/hallazgos-prueba-lonja`: la guardia mira a dónde apunta la escritura (el destino de una redirección, el argumento de un comando que escribe o borra, una ruta en código que escribe) y ya no si el comando nombra el archivo. Los dos casos de esta prueba pasan. Al escribir las pruebas aparecieron cuatro escrituras que la regla vieja dejaba pasar (`2>` sobre un archivo de estado, `xargs rm`, `rm` con comodín y redirigir sobre la biblioteca): ahora se bloquean |
+| 6 | 17-12-2026 | El escéptico no recibe `ensayos.json`. En el ticket 3 marcó como afirmación sin evidencia que el ejecutor ensayó dos veces, y el resumen al humano lo repitió como «nada de lo que guarda el harness lo respalda». El harness sí lo guarda: `ensayos.json` tiene el ensayo 1 en fallo y el 2 en verde | Al contrastar el veredicto del escéptico con los archivos del intento | Corregido el 18-12-2026 en la rama `fix/hallazgos-prueba-lonja`: el escéptico recibe `ensayos.json` del intento y su prompt dice que es el respaldo de lo que el ejecutor ensayó |
+| 7 | 17-12-2026 | `piezas.json` saca la huella de cada check solo de su `.py` (`piezas.py:149`). Un check que lee sus datos de otro archivo, como `normas_casa` con su paquete, puede cambiar de comportamiento sin que cambie la versión de la pieza | Al leer `piezas.json` del ticket 3: lista `normas_casa.py` y no el paquete | Corregido el 18-12-2026 en la rama `fix/hallazgos-prueba-lonja`: la huella de un check cubre también sus archivos de datos (los vecinos con su mismo nombre y otra extensión), y la foto del intento los lista. Un check sin datos conserva su huella, así que las versiones ya registradas siguen valiendo |
+| 8 | 18-12-2026 | El aviso `verificacion_tocada` (una fase que toca lo que la verifica) no cubre las pruebas del juego: el perfil `lonja` no declara `rutas_de_verificacion` en `rules.json`, así que `tests/` no cuenta. Es un descuido del perfil de esta prueba, no del núcleo. El planner del ticket 6 cree que el aviso va a saltar y lo dice en el plan. Aparte, y por diseño, el aviso se calla si el plan nombra el archivo | Al comprobar por qué el ticket 5 cambió pruebas viejas sin que `checks.json` lo marcara | Corregido el 18-12-2026 en la rama `fix/hallazgos-prueba-lonja`: los perfiles `lonja` y `crud-api` declaran `rutas_de_verificacion`, y `doctor` avisa cuando un perfil no dice dónde están sus pruebas, que es lo que dejó pasar el descuido. En los tickets 2, 5 y 6 el plan nombra cada prueba que cambia, así que el aviso tampoco habría saltado |
+| 9 | 18-12-2026 | Un grupo de reglas que corre limpio no deja ninguna línea en `checks.json`: las reglas declarativas solo escriben cuando encuentran algo (`cli.py:704-707`), y los checks estructurales sí escriben su «ok». El escéptico del ticket 6 vio que `juego_reglas` es obligatorio y no figura en `checks.json`, y no pudo distinguir «corrió y no encontró nada» de «no corrió». Lo revisó a mano en el diff y lo anotó como afirmación sin evidencia | Al contrastar el veredicto del intento 1 del ticket 6 con `rules.json` y con el código de `run-checks` | Corregido el 18-12-2026 en la rama `fix/hallazgos-prueba-lonja`: cada regla declarativa que corre y no encuentra nada deja su línea `ok` en `checks.json`, con cuántos archivos revisó y de qué grupo es. Si algún check no pudo correr, no se escribe ningún «ok» |
+| 10 | 18-12-2026 | Cada fallo de `historial_fallos` lleva un campo `correccion_aplicada` que nunca se llena: `registrar_fallo` lo acepta (`state.py:63`), pero ninguno de los cuatro comandos que registran fallos se lo pasa. En el ticket 6 el fallo del intento 1 quedó con el campo vacío aunque el intento 2 lo corrigió | Al leer `fase_state.json` después del primer rechazo de toda la prueba | Corregido el 18-12-2026 en la rama `fix/hallazgos-prueba-lonja`: al entregar un intento, `run-checks` anota en los fallos del anterior qué archivos cambiaron desde entonces, y `cierre.md` lo muestra. Es lo que cambió, no una explicación: el porqué sigue en `resultado.md` |
+| 11 | 18-12-2026 | `cierre.md` cambia cada `\|` por `/` en el texto del fallo, para no romper su tabla. En el ticket 6 el fallo citaba el sufijo del juego, `' \| <carta> vuelve a la mano de <J\|M>'`, y en el cierre quedó `' / <carta> vuelve a la mano de <J/M>'`: una cita que ya no es lo que dijo el escéptico | Al comparar `cierre.md` con `fase_state.json` | Corregido el 18-12-2026 en la rama `fix/hallazgos-prueba-lonja`: la barra se escapa en la celda en vez de cambiarse por otro signo, y la cita se lee igual que en el estado |
 
 ## Bitácora
 
@@ -803,6 +803,34 @@ llegaron a la entrega en el primer intento, con el escéptico (opus) a favor.
 - No afecta a los resultados de la prueba. En el proyecto del juego un archivo no
   se reescribe dos veces en el mismo segundo con una corrida en medio.
 
+### 18-12-2026 — Los nueve hallazgos abiertos, corregidos
+
+Después de escribir las conclusiones se corrigieron los nueve hallazgos que la prueba
+dejó abiertos (2 y 4 a 11). Cada uno entró con su prueba escrita primero y vista
+fallar. El detalle de cada arreglo está en la columna «Estado» de la tabla de
+hallazgos.
+
+- **Lo que cambió en el núcleo:** la guardia del estado (4), `run-checks` (9 y 10),
+  el cierre (10 y 11), las señales de la biblioteca (5), la versión de las piezas (7),
+  la apertura del ticket (2) y el diagnóstico (2 y 8). **En los prompts:** el
+  escéptico y la skill del ciclo (2 y 6). **En los perfiles:** `lonja` y `crud-api`
+  declaran dónde están sus pruebas (8).
+- **El arreglo más delicado fue el de la guardia.** Dejar de bloquear por nombrar un
+  archivo sin abrir un hueco para escribirlo obligó a probar en los dos sentidos:
+  una lista de comandos que solo leen, copian o citan el estado y tienen que pasar, y
+  otra de escrituras, también disfrazadas, que tienen que bloquearse. La segunda
+  lista destapó cuatro escrituras que la regla anterior dejaba pasar.
+- **Lo que queda igual a propósito:** un perfil que no declara prefijo sigue
+  abriendo tickets `ISR-<número>`. Cambiar el valor por omisión habría cambiado los
+  ids de los proyectos ya desplegados.
+- **Suite:** 1221 tests en verde (eran 1189), corrida como la corre el CI: en una
+  copia limpia y sin apagar el bytecode.
+- **Sin probar en sesión real.** Los arreglos están cubiertos por la suite, pero
+  ninguno se ha ejercitado todavía en un ciclo con un agente, y nada de esto está
+  desplegado en `~/.claude`.
+- **Sigue abierto:** la pregunta de fondo del hallazgo 3 (si un perfil debe poder
+  declarar checks que el planner no lea) y la pregunta 2 de la prueba.
+
 ## Conclusiones
 
 Escritas el 18-12-2026, con los seis tickets cerrados y los dos controles
@@ -906,7 +934,8 @@ Once hallazgos, en la tabla de arriba.
 - **Uno era de diseño** (hallazgo 3): el planner lee los checks del perfil. Se
   resolvió para la prueba empaquetando el check de las normas. Queda abierta la
   pregunta de si un perfil debe poder declarar checks que el planner no lea.
-- **Nueve siguen sin corregir, todos menores.** Tres le quitan información al
+- **Nueve quedaron sin corregir al cerrar la prueba, todos menores** (se
+  corrigieron después: ver la última entrada de la bitácora). Tres le quitan información al
   escéptico o al lector: el escéptico no recibe los ensayos (6), un grupo de
   reglas limpio no deja línea en `checks.json` (9), y `cierre.md` altera las citas
   con barras (11). Los otros: el prefijo `ISR-` fijo (2), la guardia que bloquea
@@ -927,7 +956,8 @@ Once hallazgos, en la tabla de arriba.
 
 ### Qué sigue
 
-1. Corregir los nueve hallazgos abiertos del harness, cada uno con su test.
+1. ~~Corregir los nueve hallazgos abiertos del harness, cada uno con su test.~~
+   Hecho el 18-12-2026.
 2. Medir la pregunta 2 con el control descrito arriba.
 3. Probar una norma que no deje huella en el código, para ver la biblioteca donde
    es la única fuente.

@@ -52,8 +52,9 @@ def rutas_mencionadas(texto: str) -> list[str]:
 
 
 def _sufijos_rastreados(project_root: Path) -> set[str] | None:
-    """Todo sufijo de segmentos completos de cada archivo y carpeta rastreados."""
-    rastreados = gitdiff.archivos_rastreados(project_root)
+    """Todo sufijo de segmentos completos de cada archivo y carpeta del proyecto: lo
+    rastreado y lo nuevo sin commit, que también existe."""
+    rastreados = gitdiff.archivos_del_proyecto(project_root)
     if rastreados is None:
         return None
     sufijos: set[str] = set()

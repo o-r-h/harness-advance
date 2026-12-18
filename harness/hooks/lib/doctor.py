@@ -254,6 +254,26 @@ def _proyecto(inicio: Path) -> list[Linea]:
                        "lista en checks_obligatorios los checks o grupos que toda fase "
                        "debe correr"))
 
+    try:
+        ejemplo = contracts.id_de_ticket(reglas, "<número>")
+        lineas.append((OK, f"los tickets se llaman {ejemplo}"
+                           + ("" if "prefijo_ticket" in reglas else
+                              " (prefijo por omisión: el perfil no declara prefijo_ticket)"),
+                       ""))
+    except ValueError as error:
+        lineas.append((FALLA, str(error), "corrige prefijo_ticket en rules.json"))
+
+    declaradas = reglas.get("rutas_de_verificacion")
+    rutas = [r for r in declaradas if isinstance(r, str) and r.strip()] \
+        if isinstance(declaradas, list) else []
+    if rutas:
+        lineas.append((OK, f"rutas de verificación del proyecto: {', '.join(rutas)}", ""))
+    else:
+        lineas.append((AVISO, "rules.json no declara rutas_de_verificacion: si una fase "
+                              "toca los tests del proyecto, nada lo marca",
+                       'di dónde están las pruebas, por ejemplo '
+                       '"rutas_de_verificacion": ["tests/*"]'))
+
     if gitdiff.huella_cambio(raiz) is None:
         lineas.append((AVISO, "el proyecto no es un repositorio git usable: los checks no "
                               "ven qué cambió y la evidencia no queda atada al cambio",

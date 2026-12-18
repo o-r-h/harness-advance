@@ -107,6 +107,44 @@ class TestRegistro(Base):
         self.assertEqual(piezas.cambios_de(self.root, "ISR-7/fase_2/"), [])
 
 
+class TestDatosDeUnCheck(Base):
+    """Un check puede leer sus datos de un archivo vecino con su mismo nombre
+    (`normas.py` y `normas.dat`). Si los datos cambian, el check ya no es el mismo."""
+
+    CHECK = ".claude/checks/build.py"
+
+    def test_un_check_sin_datos_conserva_la_huella_de_su_archivo(self):
+        self.assertEqual(piezas.estado(self.root, self.CHECK)["huella"],
+                         piezas.huella(self.root / self.CHECK))
+
+    def test_cambiar_los_datos_cambia_la_version_del_check(self):
+        self.escribir(".claude/checks/build.dat", "umbral=3\n")
+        piezas.registrar(self.root, self.CHECK, "v1", "01-12-2026")
+        self.assertEqual(piezas.etiqueta(piezas.estado(self.root, self.CHECK)), "v1")
+        self.escribir(".claude/checks/build.dat", "umbral=5\n")
+        self.assertEqual(piezas.etiqueta(piezas.estado(self.root, self.CHECK)),
+                         "v1 + cambios sin registrar")
+        cambio = piezas.registrar(self.root, self.CHECK, "umbral nuevo", "02-12-2026")
+        self.assertEqual((cambio["version"], cambio["nueva"]), (2, True))
+
+    def test_los_datos_de_otro_check_no_cuentan(self):
+        antes = piezas.estado(self.root, self.CHECK)["huella"]
+        self.escribir(".claude/checks/otro.dat", "x\n")
+        self.escribir(".claude/checks/build_extra.dat", "x\n")
+        self.assertEqual(piezas.estado(self.root, self.CHECK)["huella"], antes)
+
+    def test_la_foto_dice_que_datos_entraron_en_la_huella(self):
+        self.escribir(".claude/checks/build.dat", "umbral=3\n")
+        check = piezas.foto(self.root, None)["checks"][0]
+        self.assertEqual(check["datos"], ["build.dat"])
+
+    def test_solo_los_checks_llevan_datos(self):
+        self.escribir(".claude/agents/agent-x.dat", "x\n")
+        self.assertEqual(piezas.estado(self.root, AGENTE)["huella"],
+                         piezas.huella(self.root / AGENTE))
+        self.assertNotIn("datos", piezas.estado(self.root, AGENTE))
+
+
 class TestFoto(Base):
     def test_foto_trae_agente_reglas_y_checks(self):
         piezas.registrar(self.root, AGENTE, "v1", "01-12-2026")

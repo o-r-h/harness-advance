@@ -51,6 +51,50 @@ class TestAperturaDeTicketYFase(unittest.TestCase):
                       "--desarrollador", "OMAR RODRIGUEZ", "--fecha", "28-07-2026",
                       "--perfil", "perfil-demo")
 
+    def abrir_sin_id(self, nro: str = "42"):
+        return correr("open-ticket", "--project", str(self.root), "--nroticket", nro,
+                      "--desarrollador", "OMAR RODRIGUEZ", "--fecha", "28-07-2026",
+                      "--perfil", "perfil-demo")
+
+    def con_prefijo(self, prefijo) -> None:
+        harness.write_json(self.root / ".claude" / "rules.json",
+                           {"perfil": "perfil-demo", "prefijo_ticket": prefijo})
+
+    def test_sin_id_lo_arma_con_el_prefijo_del_perfil(self):
+        self.con_prefijo("LON")
+        resultado = self.abrir_sin_id()
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertIn("Ticket LON-42 abierto", resultado.stdout)
+        ctx = harness.read_json(harness.ticket_dir(self.root, "LON-42") / "ticket_context.json")
+        self.assertEqual((ctx["ticket_id"], ctx["nroticket"]), ("LON-42", "42"))
+        self.assertEqual(harness.read_current(self.root)["ticket_id"], "LON-42")
+
+    def test_un_perfil_sin_prefijo_conserva_el_de_siempre(self):
+        # Los perfiles ya desplegados no lo declaran y sus tickets son ISR-<número>.
+        resultado = self.abrir_sin_id()
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertEqual(harness.read_current(self.root)["ticket_id"], "ISR-42")
+
+    def test_un_prefijo_vacio_deja_el_numero_solo(self):
+        self.con_prefijo("")
+        resultado = self.abrir_sin_id()
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertEqual(harness.read_current(self.root)["ticket_id"], "42")
+
+    def test_el_id_dado_a_mano_manda_sobre_el_prefijo(self):
+        self.con_prefijo("LON")
+        self.assertEqual(self.abrir_ticket().returncode, 0)
+        self.assertEqual(harness.read_current(self.root)["ticket_id"], "ISR-110722")
+
+    def test_un_prefijo_que_no_sirve_de_id_se_rechaza_diciendo_de_donde_sale(self):
+        for malo in ("mi proyecto", "a/b", "ñu", 7):
+            with self.subTest(prefijo=malo):
+                self.con_prefijo(malo)
+                resultado = self.abrir_sin_id()
+                self.assertEqual(resultado.returncode, 1)
+                self.assertIn("prefijo_ticket", resultado.stderr)
+                self.assertIsNone(harness.read_current(self.root))
+
     def test_open_ticket_crea_contexto_y_puntero(self):
         resultado = self.abrir_ticket()
         self.assertEqual(resultado.returncode, 0, resultado.stderr)

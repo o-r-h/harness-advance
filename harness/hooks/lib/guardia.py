@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import re
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from . import harness
@@ -52,10 +53,29 @@ RE_PROYECTO = re.compile(r"""--project[\s=]+(?:"([^"]+)"|'([^']+)'|(\S+))""")
 RE_DECISION = re.compile(r"""--decision[\s=]+["']?(ok|no|editar)\b""")
 RE_OK = re.compile(r"""--resultado[\s=]+["']?ok\b""")
 RE_COMILLAS = re.compile(r"""["'\\]""")
-RE_ESCRIBE = re.compile(
-    r"(?<![\d&>])>{1,2}(?![&>])|\btee\b|\bsed\s+-i|\brm\s|\bmv\s|\bdel\s|\btruncate\b"
-    r"|Remove-Item|Move-Item|Set-Content|Add-Content|Out-File|Clear-Content"
-    r"|write_text|write_bytes|json\.dump\b|open\(", re.IGNORECASE)
+# Comandos de terminal que escriben, borran o mueven lo que reciben como argumento.
+ESCRITORES = frozenset({
+    "tee", "rm", "mv", "del", "truncate", "remove-item", "move-item", "set-content",
+    "add-content", "out-file", "clear-content"})
+# Los que corren como comandos el texto que reciben entre comillas.
+SHELLS = frozenset({"bash", "sh", "zsh", "dash", "pwsh", "powershell", "cmd", "eval",
+                    "ssh", "wsl"})
+RE_SED_EN_SITIO = re.compile(r"^-(?:-in-place|[a-zA-Z]*i)")
+RE_HEREDOC = re.compile(
+    r"""<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(.*?)\n[ \t]*\2[ \t]*(?=\n|$)""", re.DOTALL)
+RE_SHELL = re.compile(r"\b(?:" + "|".join(sorted(SHELLS)) + r")\b", re.IGNORECASE)
+# Código que escribe. Un `open(...)` que a la vista solo lee no cuenta.
+RE_CODIGO_ESCRIBE = re.compile(r"write_text|write_bytes|json\.dump\b|open\(")
+RE_ABRE_LEYENDO = re.compile(
+    r"""\bopen\(\s*(?!\\?["'][rwaxbt+]+\\?["']\s*[,)])[^,()]*"""
+    r"""(?:,\s*(?:mode\s*=\s*)?\\?["']r[bt]?\\?["'])?"""
+    r"""(?:,\s*(?:encoding|errors|newline)\s*=\s*[^,()]*)*\s*\)""")
+# Lo que va de comilla a comilla sin espacios: en código, así se escribe una ruta. Una
+# cadena con espacios es texto, aunque por dentro nombre un archivo.
+RE_LITERAL = re.compile(r"""(?<=["'])[^\s"']+(?=["'])""")
+RE_VARIABLE = re.compile(r"\$\{[^}]*\}|\$[\w:]*|%\w+%")
+RE_ABSOLUTA = re.compile(r"^(?:[/~]|[A-Za-z]:)")
+DESCONOCIDO = "?"  # el destino sale de una variable: no se sabe a dónde apunta
 
 
 # --- Dónde está el proyecto ------------------------------------------------
@@ -100,15 +120,160 @@ def motivo_archivo(ruta_archivo: str) -> str:
     return ""
 
 
-def motivo_escritura(comando: str) -> str:
-    """Por qué ese comando de terminal no corre: escribe sobre el estado del CLI."""
+def _estado_que_toca(ruta: str, en_harness: bool) -> str:
+    """El nombre del estado al que apunta esa ruta de un comando; "" si no es estado.
+
+    Una ruta suelta (`checks.json`, `fase_1/veredicto.json`) cuenta si el comando
+    menciona `.harness`: `cd .harness/... && echo x > plan_aprobado.json`."""
+    limpia = ruta.replace("\\", "/").strip("\"'`(){}[],;:")
+    partes = [p for p in limpia.split("/") if p not in ("", ".")]
+    if not partes:
+        return ""
+    nombre = partes[-1]
+    if any(partes[i:i + 2] == [".claude", "biblioteca"] for i in range(len(partes) - 1)):
+        return "la biblioteca de lecciones"
+    comodin = RE_VARIABLE.sub("*", nombre)
+    if comodin != nombre and any(fnmatchcase(n, comodin) for n in
+                                 SOLO_CLI | CARPETAS_SOLO_CLI | {AJUSTES}):
+        return DESCONOCIDO  # `$f` puede ser cualquiera; `$f.txt` no es ninguno de estos
+    if partes[-2:] == [".claude", AJUSTES] or partes == [AJUSTES]:
+        return AJUSTES
+    dentro = CARPETA in partes
+    if not dentro and not (en_harness and not RE_ABSOLUTA.match(limpia)):
+        return ""
+    if nombre in SOLO_CLI:
+        return nombre
+    if dentro and any(c in nombre for c in "*?["):
+        return next((n for n in sorted(SOLO_CLI) if fnmatchcase(n, nombre)), "")
+    return next((p for p in partes if p in CARPETAS_SOLO_CLI), "")
+
+
+def _estado_nombrado(comando: str) -> str:
+    """El primer archivo de estado que ese comando nombra, esté donde esté. Es la regla
+    gruesa: solo se usa cuando no se puede saber a dónde apunta una escritura."""
     if not any(nombre in comando for nombre in (CARPETA, "biblioteca", AJUSTES)):
         return ""
-    if not RE_ESCRIBE.search(comando):
+    return next((n for n in sorted(SOLO_CLI | CARPETAS_SOLO_CLI | {AJUSTES})
+                 if n in comando), "")
+
+
+def _sin_texto_de_heredoc(comando: str) -> str:
+    """El comando sin el cuerpo de sus heredoc, salvo los que van a una shell: ese
+    cuerpo es código o texto para otro programa, no comandos de terminal."""
+    def cuerpo(heredoc: re.Match) -> str:
+        linea = comando[comando.rfind("\n", 0, heredoc.start()) + 1:heredoc.start()]
+        return heredoc[0] if RE_SHELL.search(linea) else heredoc[3]
+    return RE_HEREDOC.sub(cuerpo, comando)
+
+
+def _comandos(texto: str) -> list[tuple[list[tuple[str, bool]], list[str]]]:
+    """Los comandos de esa línea de terminal. De cada uno, sus palabras —con si alguna
+    parte iba entre comillas— y los destinos de sus redirecciones. Lo que va entre
+    comillas es parte de una palabra: ahí dentro nada es un comando ni un separador."""
+    comandos: list[tuple[list[tuple[str, bool]], list[str]]] = []
+    palabras: list[tuple[str, bool]] = []
+    destinos: list[str] = []
+    letras: list[str] = []
+    comilla, citada, hay, es_destino = "", False, False, False
+
+    def cerrar_palabra() -> None:
+        nonlocal citada, hay, es_destino
+        if hay:
+            if es_destino:
+                destinos.append("".join(letras))
+            else:
+                palabras.append(("".join(letras), citada))
+            es_destino = False
+        letras.clear()
+        citada = hay = False
+
+    def cerrar_comando() -> None:
+        nonlocal palabras, destinos
+        cerrar_palabra()
+        if palabras or destinos:
+            comandos.append((palabras, destinos))
+        palabras, destinos = [], []
+
+    i = 0
+    while i < len(texto):
+        c = texto[i]
+        if comilla:
+            if c == comilla:
+                comilla = ""
+            else:
+                letras.append(c)
+        elif c in "\"'":
+            comilla, citada, hay = c, True, True
+        elif c in " \t":
+            cerrar_palabra()
+        elif c in ";|&\n()`":
+            cerrar_comando()
+        elif c == ">":
+            cerrar_palabra()
+            while texto[i + 1:i + 2] == ">":
+                i += 1
+            if texto[i + 1:i + 2] == "&":
+                i += 1
+            # `>&2` y `2>&1` juntan dos salidas: no escriben en ningún archivo.
+            es_destino = not (texto[i] == "&" and texto[i + 1:i + 2].isdigit())
+        else:
+            letras.append(c)
+            hay = True
+        i += 1
+    cerrar_comando()
+    return comandos
+
+
+def _estado_que_escribe_la_terminal(texto: str, en_harness: bool, nivel: int = 0) -> str:
+    """El estado sobre el que escribe algún comando de esa línea: el destino de una
+    redirección, o un argumento de un comando que escribe, borra o mueve."""
+    sin_saber = False
+    for palabras, destinos in _comandos(texto):
+        sueltas = [Path(p.replace("\\", "/")).name.lower() for p, citada in palabras
+                   if not citada]
+        argumentos = [p for p, _ in palabras]
+        escribe = bool(ESCRITORES.intersection(sueltas)) or (
+            "sed" in sueltas and any(RE_SED_EN_SITIO.match(a) for a in argumentos))
+        candidatas = destinos + (argumentos if escribe else [])
+        if escribe and "xargs" in sueltas:
+            candidatas.append("$")  # lo que borra llega por la entrada: no se ve
+        tocados = [_estado_que_toca(ruta, en_harness) for ruta in candidatas]
+        if nivel < 3 and SHELLS.intersection(sueltas):
+            tocados += [_estado_que_escribe_la_terminal(palabra, en_harness, nivel + 1)
+                        for palabra, citada in palabras if citada and " " in palabra]
+        cierto = next((t for t in tocados if t and t != DESCONOCIDO), "")
+        if cierto:
+            return cierto
+        sin_saber = sin_saber or DESCONOCIDO in tocados
+    return DESCONOCIDO if sin_saber else ""
+
+
+def _estado_que_escribe_el_codigo(comando: str, en_harness: bool) -> str:
+    """El estado que ese comando nombra como ruta, si además trae código que escribe.
+    Lo que se abre solo para leer no cuenta, ni como escritura ni como ruta."""
+    resto = RE_ABRE_LEYENDO.sub("", comando)
+    if not RE_CODIGO_ESCRIBE.search(resto):
         return ""
-    tocado = next((n for n in sorted(SOLO_CLI | CARPETAS_SOLO_CLI | {AJUSTES})
-                   if n in comando), None)
-    if tocado is None:
+    for literal in RE_LITERAL.finditer(resto):
+        tocado = _estado_que_toca(literal[0], en_harness)
+        if tocado and tocado != DESCONOCIDO:
+            return tocado
+    return ""
+
+
+def motivo_escritura(comando: str) -> str:
+    """Por qué ese comando de terminal no corre: escribe sobre el estado del CLI.
+
+    Nombrar un archivo de estado no es escribirlo: leerlo, copiarlo a otro lado o
+    citarlo en un texto pasa. Se bloquea cuando la escritura apunta a él. Si el destino
+    sale de una variable no se puede saber, y entonces basta con que el comando nombre
+    un archivo de estado."""
+    en_harness = CARPETA in comando
+    tocado = _estado_que_escribe_la_terminal(_sin_texto_de_heredoc(comando), en_harness)
+    if tocado in ("", DESCONOCIDO):
+        tocado = (_estado_que_escribe_el_codigo(comando, en_harness)
+                  or (_estado_nombrado(comando) if tocado else ""))
+    if not tocado:
         return ""
     return (f"ese comando escribe sobre {tocado}, que solo escribe el CLI del harness. "
             f"Leerlo sí se puede")

@@ -96,6 +96,24 @@ def registrar_fallo(project_root: Path, ticket_id: str, fase_id: str, origen: st
     return _guardar(project_root, ticket_id, estado)
 
 
+def anotar_correccion(project_root: Path, ticket_id: str, fase_id: str, intento: int,
+                      correccion: str) -> dict:
+    """Deja dicho, en el fallo del `intento` dado, qué cambió el intento que le siguió.
+
+    No mueve el contador ni el estado, y no pisa una corrección ya anotada: vale la de
+    la primera entrega que siguió al fallo."""
+    estado = leer_fase(project_root, ticket_id, fase_id)
+    if estado is None:
+        raise TransicionInvalida(f"la fase {fase_id} no está abierta")
+    pendientes = [f for f in estado["historial_fallos"]
+                  if f.get("intento") == intento and not f.get("correccion_aplicada")]
+    if not pendientes or not correccion:
+        return estado
+    for fallo in pendientes:
+        fallo["correccion_aplicada"] = correccion
+    return _guardar(project_root, ticket_id, estado)
+
+
 def aprobar_fase(project_root: Path, ticket_id: str, fase_id: str) -> dict:
     estado = leer_fase(project_root, ticket_id, fase_id)
     if estado is None:

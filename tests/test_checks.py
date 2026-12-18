@@ -208,5 +208,34 @@ class TestCheckNoNewDeps(unittest.TestCase):
             "Web.config", [(12, '<add key="Proyecto" value="Review System" />')], self.rules), [])
 
 
+class TestReglasLimpias(unittest.TestCase):
+    """Una regla que corrió y no encontró nada deja su línea: quien lee checks.json
+    tiene que poder distinguir «corrió limpia» de «no corrió»."""
+
+    REGLAS = {"grupos": {"sintaxis": ["no_fetch", "no_es6"]}}
+
+    def test_cada_regla_sin_hallazgos_deja_una_linea_ok(self):
+        lineas = checks.reglas_limpias(["no_fetch", "no_es6"], [], 3, self.REGLAS)
+        self.assertEqual([(l["id"], l["resultado"]) for l in lineas],
+                         [("no_fetch", "ok"), ("no_es6", "ok")])
+        self.assertIn("3 archivo(s)", lineas[0]["detalle"])
+        self.assertIn("grupo sintaxis", lineas[0]["detalle"])
+
+    def test_la_regla_que_encontro_algo_no_lleva_linea_ok(self):
+        hallazgos = [{"id": "no_fetch", "resultado": "fallo", "severidad": "error",
+                      "detalle": "a.js:2 IE11 no soporta fetch"}]
+        lineas = checks.reglas_limpias(["no_fetch", "no_es6"], hallazgos, 1, self.REGLAS)
+        self.assertEqual([l["id"] for l in lineas], ["no_es6"])
+
+    def test_una_regla_fuera_de_todo_grupo_no_nombra_ninguno(self):
+        lineas = checks.reglas_limpias(["audit_comments"], [], 1, self.REGLAS)
+        self.assertNotIn("grupo", lineas[0]["detalle"])
+
+    def test_si_algo_no_pudo_correr_ninguna_regla_se_da_por_limpia(self):
+        hallazgos = [{"id": "git_diff", "resultado": "error_check", "severidad": "error",
+                      "detalle": "a.js: no se pudo obtener el diff"}]
+        self.assertEqual(checks.reglas_limpias(["no_fetch"], hallazgos, 1, self.REGLAS), [])
+
+
 if __name__ == "__main__":
     unittest.main()

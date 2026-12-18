@@ -88,10 +88,25 @@ def _fase_corriendo(raiz: Path) -> tuple[str, str, str] | None:
     return ticket_id, fase_id, estado["estado"]
 
 
+def _reglas_o_nada(raiz: Path) -> dict | None:
+    try:
+        reglas = harness.load_rules(raiz)
+    except (OSError, ValueError):
+        return None
+    return reglas if isinstance(reglas, dict) else None
+
+
 def cmd_open_ticket(args) -> int:
     raiz = resolver_proyecto(args.project)
+    if args.ticket_id is None:
+        # El id lo arma el CLI con el prefijo del perfil: la skill no conoce la
+        # convención de ningún proyecto.
+        try:
+            args.ticket_id = contracts.id_de_ticket(_reglas_o_nada(raiz), args.nroticket)
+        except ValueError as error:
+            return _error(str(error))
     if not RE_TICKET_ID.match(args.ticket_id):
-        return _error(f"--ticket-id '{args.ticket_id}' no es válido: usa solo letras, "
+        return _error(f"el id de ticket '{args.ticket_id}' no es válido: usa solo letras, "
                       f"dígitos, '-' o '_' (sin acentos ni puntos), empezando por letra o "
                       f"dígito; las referencias TICKET/fase_N/hN lo exigen")
     corriendo = _fase_corriendo(raiz)
@@ -651,6 +666,23 @@ def _cerrar_ensayo(destino: Path, resultado: dict, numero: int, tope: int,
     return 0
 
 
+def _anotar_correccion(raiz: Path, ticket_id: str, fase_id: str, estado: dict,
+                       huella: dict | None) -> None:
+    """Al entregar un intento que sigue a un fallo, deja en ese fallo qué archivos
+    cambiaron respecto a la entrega que falló. Lo deriva el CLI de las dos huellas: no
+    depende de que alguien se acuerde de escribirlo."""
+    anterior = estado["intento_actual"] - 1
+    if huella is None or not any(
+            f.get("intento") == anterior and not f.get("correccion_aplicada")
+            for f in estado["historial_fallos"]):
+        return
+    previo = harness.intento_dir(raiz, ticket_id, fase_id, anterior) / "checks.json"
+    antes = harness.read_json(previo).get("huella_cambio") if previo.is_file() else None
+    if isinstance(antes, dict):
+        state.anotar_correccion(raiz, ticket_id, fase_id, anterior,
+                                lib_cierre.texto_de_cambios(antes, huella))
+
+
 def cmd_run_checks(args) -> int:
     raiz = resolver_proyecto(args.project)
     activa = _fase_activa(raiz)
@@ -702,9 +734,12 @@ def cmd_run_checks(args) -> int:
 
     archivos = gitdiff.archivos_modificados(raiz, base)
     declarativos = [c for c in resueltos if c not in (reglas.get("checks_estructurales") or [])]
+    de_reglas: list[dict] = []
     for archivo in archivos:
-        hallazgos += checks.run_file_checks(raiz, archivo, reglas, ctx, solo=declarativos,
+        de_reglas += checks.run_file_checks(raiz, archivo, reglas, ctx, solo=declarativos,
                                             base=base)
+    hallazgos += de_reglas + checks.reglas_limpias(declarativos, de_reglas, len(archivos),
+                                                   reglas)
 
     hallazgos += verificacion.hallazgos(raiz, archivos, fase, reglas)
 
@@ -749,8 +784,10 @@ def cmd_run_checks(args) -> int:
 
     harness.write_json(destino / "checks.json", resultado)
     _guardar_foto_de_piezas(raiz, fase, destino)
+    _anotar_correccion(raiz, ticket_id, fase["id"], estado, resultado["huella_cambio"])
     print(f"checks: {resultado['resultado']} — {len(bloqueantes)} error(es) bloqueante(s), "
-          f"{len(hallazgos) - len(bloqueantes)} no bloqueante(s) → {destino / 'checks.json'}")
+          f"{len([h for h in hallazgos if h.get('resultado') != 'ok']) - len(bloqueantes)} "
+          f"no bloqueante(s) → {destino / 'checks.json'}")
     if resultado["huella_cambio"] is not None:
         # El diff que juzga el escéptico lo escribe el CLI, con la misma medida que la
         # huella: no depende de cómo lo arme el agente.
@@ -1783,7 +1820,7 @@ def construir_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("open-ticket", help="Abre un ticket y fija el contexto")
     p.add_argument("--project")
-    p.add_argument("--ticket-id", required=True)
+    p.add_argument("--ticket-id", help="Por omisión, <prefijo_ticket del perfil>-<nroticket>")
     p.add_argument("--nroticket", required=True)
     p.add_argument("--desarrollador", required=True)
     p.add_argument("--fecha", required=True, help="DD-MM-YYYY")

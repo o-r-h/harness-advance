@@ -93,6 +93,25 @@ class TestRunChecks(unittest.TestCase):
         self.assertTrue(any(c["id"] == "no_es6" and c["severidad"] == "warning"
                             for c in datos["checks"]))
 
+    def test_las_reglas_que_corren_limpias_quedan_en_checks_json(self):
+        (self.root / "frm.js").write_text(
+            "var a = 1;\n"
+            "//--[B] ISR 110722 OMAR RODRIGUEZ 28-07-2026\n"
+            "var g = (x) => x;\n"
+            "//--[E] ISR 110722 OMAR RODRIGUEZ 28-07-2026\n", encoding="utf-8")
+        resultado = correr("run-checks", "--project", str(self.root))
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        por_id = {}
+        for c in self.leer_checks()["checks"]:
+            por_id.setdefault(c["id"], []).append(c)
+        self.assertEqual([c["resultado"] for c in por_id["no_fetch"]], ["ok"])
+        self.assertIn("grupo ie11_syntax", por_id["no_fetch"][0]["detalle"])
+        self.assertEqual([c["resultado"] for c in por_id["audit_comments"]], ["ok"])
+        # La que sí encontró algo queda solo con su hallazgo.
+        self.assertEqual([c["resultado"] for c in por_id["no_es6"]], ["fallo"])
+        self.assertNotIn("sin_hallazgos", por_id)
+        self.assertIn("1 no bloqueante(s)", resultado.stdout)
+
     def test_sin_cambios_el_agregado_es_ok(self):
         resultado = correr("run-checks", "--project", str(self.root))
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
@@ -215,7 +234,7 @@ class TestRunChecks(unittest.TestCase):
     def test_un_check_obligatorio_que_el_plan_tambien_pide_corre_una_sola_vez(self):
         self.con_obligatorios(["no_fetch"], checks_del_plan=["ie11_syntax", "no_fetch"])
         correr("run-checks", "--project", str(self.root))
-        self.assertEqual(self.ids_de_checks(), ["no_fetch"])
+        self.assertEqual(self.ids_de_checks().count("no_fetch"), 1)
 
     def test_un_obligatorio_que_no_existe_no_pasa_en_silencio(self):
         self.con_obligatorios(["no_existe"])

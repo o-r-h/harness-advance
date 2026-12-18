@@ -142,7 +142,8 @@ class TestCierre(Base):
         texto = self.texto()
         self.assertIn("Estado: **aprobada** · intento 4 de 4", texto)
         self.assertIn("| 1 | checks (no_todo) |", texto)
-        self.assertIn("| 2 | escéptico (sonnet) | no valida la entrada / vacía |", texto)
+        # La barra de la razón se escapa: la tabla no se rompe y la cita sigue siendo la misma.
+        self.assertIn("| 2 | escéptico (sonnet) | no valida la entrada \\| vacía |", texto)
         self.assertIn("| 3 | humano, en la prueba manual (paso 2) | el mensaje sale en inglés |",
                       texto)
         self.assertIn("**Intento 2**, tras el fallo del intento 1:", texto)
@@ -154,6 +155,21 @@ class TestCierre(Base):
                          ["check", "esceptico", "humano"])
         self.assertEqual(d["corregido"][1]["archivos"],
                          {"nuevos": ["extra.txt"], "cambiados": ["modulo.txt"], "quitados": []})
+
+    def test_cada_fallo_queda_con_lo_que_cambio_el_intento_siguiente(self):
+        self.ciclo_con_tres_capas()
+        fallos = state.leer_fase(self.root, T, "fase_1")["historial_fallos"]
+        self.assertEqual([f["correccion_aplicada"] for f in fallos],
+                         ["cambió: modulo.txt",
+                          "cambió: modulo.txt; nuevo: extra.txt",
+                          "cambió: modulo.txt"])
+
+    def test_el_fallo_sin_intento_siguiente_queda_sin_correccion(self):
+        self.abrir()
+        self.ejecutor("modulo.txt", "leer\nTODO\n")
+        self.cli("run-checks", codigo=1)
+        fallos = state.leer_fase(self.root, T, "fase_1")["historial_fallos"]
+        self.assertEqual([f["correccion_aplicada"] for f in fallos], [""])
 
     def test_fase_escalada(self):
         self.abrir(max_reintentos=1)

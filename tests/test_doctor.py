@@ -177,6 +177,32 @@ class TestProblemas(ConProyecto):
         self.assertEqual(resultado.returncode, 0, resultado.stdout)
         self.assertEqual(self.nivel_de(resultado.stdout, "checks_obligatorios"), "aviso")
 
+    def test_un_perfil_que_no_dice_donde_estan_sus_pruebas_es_aviso(self):
+        # Sin eso, una fase puede reescribir un test para pasar y nadie lo marca.
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 0, resultado.stdout)
+        self.assertEqual(self.nivel_de(resultado.stdout, "rutas_de_verificacion"), "aviso")
+
+    def test_las_rutas_de_verificacion_declaradas_se_listan(self):
+        harness.write_json(self.root / ".claude" / "rules.json",
+                           {"perfil": "p", "rutas_de_verificacion": ["tests/*"]})
+        resultado = self.doctor()
+        self.assertEqual(self.nivel_de(resultado.stdout, "tests/*"), "ok")
+
+    def test_dice_con_que_prefijo_se_arman_los_ids_de_ticket(self):
+        resultado = self.doctor()
+        self.assertEqual(self.nivel_de(resultado.stdout, "ISR-<número>"), "ok")
+        harness.write_json(self.root / ".claude" / "rules.json",
+                           {"perfil": "p", "prefijo_ticket": "LON"})
+        self.assertEqual(self.nivel_de(self.doctor().stdout, "LON-<número>"), "ok")
+
+    def test_un_prefijo_de_ticket_que_no_sirve_es_falla(self):
+        harness.write_json(self.root / ".claude" / "rules.json",
+                           {"perfil": "p", "prefijo_ticket": "mi proyecto"})
+        resultado = self.doctor()
+        self.assertEqual(resultado.returncode, 1)
+        self.assertEqual(self.nivel_de(resultado.stdout, "prefijo_ticket"), "falla")
+
     def test_los_checks_obligatorios_que_existen_se_listan(self):
         harness.write_json(self.root / ".claude" / "rules.json", {
             "perfil": "p", "checks_obligatorios": ["reglas"], "grupos": {"reglas": ["r1"]},
