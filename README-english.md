@@ -440,8 +440,10 @@ from `.claude/agents/`, which is where an agent is edited.
 2. **Open a new session** in the project, in Claude Code or in ZCode. Sessions already
    open won't load the new agents, commands, or hooks.
 
-Profile included in this repo: `crud-api` (exercise of a notes CRUD API,
-.NET 10 + EF Core + SQLite, with build and tests via `dotnet_build`). Adopting another
+Profiles included in this repo: `crud-api` (exercise of a notes CRUD API,
+.NET 10 + EF Core + SQLite, with build and tests via `dotnet_build`) and `lonja` (a card
+game in dependency-free Python, built to test the harness: see
+[docs/pruebas/lonja](docs/pruebas/lonja/plan.md), in Spanish). Adopting another
 project means creating its profile:
 see [Create a new project profile](docs/tecnico.md#crear-el-perfil-de-un-proyecto-nuevo).
 
