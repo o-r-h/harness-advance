@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,9 @@ class ConProyecto(unittest.TestCase):
             self.assertIn(viejo, fuente)
             fuente = fuente.replace(viejo, nuevo)
         self.escribir("lonja/__main__.py", fuente)
+        # De una etapa a otra el archivo cambia un dígito y se reescribe en el mismo
+        # segundo: mismo tamaño y misma hora, y Python daría por bueno el .pyc anterior.
+        shutil.rmtree(self.root / "lonja" / "__pycache__", ignore_errors=True)
 
 
 class TestReglasDelPerfil(unittest.TestCase):

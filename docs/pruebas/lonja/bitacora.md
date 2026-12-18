@@ -787,6 +787,22 @@ llegaron a la entrega en el primer intento, con el escéptico (opus) a favor.
 - El humano decidió escribir las conclusiones sin correr un control más para la
   pregunta 2.
 
+### 18-12-2026 — El CI rechazó el test del perfil
+
+- Al abrir el PR de esta rama, la suite falló en Linux y en Windows. En local
+  pasaba.
+- Causa: una prueba de `tests/test_perfil_lonja.py` escribe el juego de cada
+  etapa en la misma carpeta, una tras otra. De una etapa a otra el archivo cambia
+  un solo dígito y se reescribe en el mismo segundo. Python daba por bueno el
+  bytecode guardado de la etapa anterior y jugaba con los oficios equivocados.
+- Por qué no se vio antes: todas las corridas locales de esta prueba se hicieron
+  con la escritura de bytecode apagada, para no ensuciar las carpetas. El CI corre
+  sin eso.
+- Arreglo: el ayudante del test borra el bytecode del juego cada vez que lo
+  reescribe. Los checks del perfil no cambian: son los que corrieron en la prueba.
+- No afecta a los resultados de la prueba. En el proyecto del juego un archivo no
+  se reescribe dos veces en el mismo segundo con una corrida en medio.
+
 ## Conclusiones
 
 Escritas el 18-12-2026, con los seis tickets cerrados y los dos controles
