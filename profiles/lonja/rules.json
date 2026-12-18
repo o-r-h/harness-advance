@@ -1,0 +1,17 @@
+{
+  "perfil": "lonja",
+  "esceptico": { "modelo": "opus" },
+  "prohibido": [
+    { "id": "sin_azar_global", "archivos": [".py"], "severidad": "error",
+      "patron": "\\brandom\\.(shuffle|choice|choices|sample|randint|randrange|random|seed)\\s*\\(",
+      "mensaje": "El azar sale solo de random.Random(semilla) (regla 2.1 de REGLAS.md): nada del generador global de random" },
+    { "id": "solo_biblioteca_estandar", "archivos": [".py"], "severidad": "error",
+      "patron": "^\\s*(import|from)\\s+(pytest|numpy|pandas|requests|click|typer|rich|colorama|attrs|pydantic)\\b",
+      "mensaje": "El juego usa solo la biblioteca estándar de Python y las pruebas son con unittest: nada de paquetes externos" }
+  ],
+  "checks_estructurales": ["pruebas", "aceptacion", "normas_casa"],
+  "checks_obligatorios": ["juego_reglas", "pruebas", "aceptacion", "normas_casa"],
+  "grupos": {
+    "juego_reglas": ["sin_azar_global", "solo_biblioteca_estandar"]
+  }
+}

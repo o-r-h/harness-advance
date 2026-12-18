@@ -716,7 +716,11 @@ Al escribir uno:
   proyecto, absolutas o con `%VARIABLES%` de entorno.
 
 Ejemplo: `profiles/crud-api/checks/dotnet_build.py` (compila y corre las pruebas
-de la solución si la fase tocó el backend).
+de la solución si la fase tocó el backend). El perfil `lonja` trae tres más cortos, en
+Python puro: `pruebas.py` (corre `unittest`), `aceptacion.py` (juega partidas y compara
+la salida con la esperada; sabe qué ticket es por `ctx["nroticket"]`) y
+`normas_casa.py` (revisa convenciones del proyecto, un hallazgo por violación; su
+lógica va empaquetada porque la prueba necesita que no se pueda leer desde el proyecto).
 
 **Agente ejecutor**: un `.md` con frontmatter `name` y `description` que conoce los
 patrones del stack. Si el perfil tiene varios, cada fase del plan dice cuál la
@@ -902,9 +906,11 @@ Documentos de diseño:
 │   │   └── lib/              estado, contratos, checks, doctor y anfitrion.py
 │   └── skills/               ticket-loop, task-planner
 ├── profiles/                 un perfil por proyecto → <proyecto>/.claude/
-│   └── crud-api/
+│   ├── crud-api/             API CRUD en .NET
+│   └── lonja/                juego de cartas en Python: el perfil de la prueba del harness
 ├── tests/                    suite unittest del harness
 ├── docs/                     tecnico.md, hook-payloads.md, spec y planes
+│   └── pruebas/lonja/        la prueba con Lonja: plan, bitácora, reglas, referencia y tickets
 ├── README.md                 guía de uso, en español
 ├── README-english.md         guía de uso, en inglés
 ├── task-plannerv2.md         fuente del planner v3
