@@ -131,6 +131,19 @@ class TestRutasAusentes(Base):
         self.assertEqual(self.ausentes("usa `components/global/borrado.vue`"),
                          ["components/global/borrado.vue"])
 
+    def test_un_archivo_nuevo_sin_commit_no_es_ausente(self):
+        # Caso real: la lección cita un archivo que la fase acaba de crear, y la
+        # biblioteca se consulta antes de guardar el código del ticket.
+        (self.raiz / "lonja").mkdir()
+        (self.raiz / "lonja" / "constantes.py").write_text("X = 1\n", encoding="utf-8")
+        self.assertEqual(self.ausentes("van con nombre en `lonja/constantes.py`"), [])
+
+    def test_lo_que_git_ignora_no_cuenta_como_presente(self):
+        (self.raiz / ".gitignore").write_text("salida/\n", encoding="utf-8")
+        (self.raiz / "salida").mkdir()
+        (self.raiz / "salida" / "traza.log").write_text("x\n", encoding="utf-8")
+        self.assertEqual(self.ausentes("mira `salida/traza.log`"), ["salida/traza.log"])
+
     def test_en_la_senal_tambien_cuenta(self):
         self.assertEqual(self.ausentes("nada", senal="toca src/viejo/a.js"), ["src/viejo/a.js"])
 

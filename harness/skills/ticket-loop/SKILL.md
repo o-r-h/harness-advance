@@ -44,11 +44,13 @@ entero antes de actuar** cuando llegues a esa situación; no las apliques de mem
 0. `CLI hallazgos-pendientes`. Si hay hallazgos pendientes de fases anteriores,
    muéstralos antes de seguir y deja claro que **no bloquean**: el ticket se abre
    igual y el humano los resuelve cuando pueda.
-1. Pide el requerimiento (pegado o en `.md`) y guárdalo **tal cual, sin resumir ni
-   corregir**, en `.harness/tickets/<id>/ticket.md`.
-2. Pregunta **una sola vez**: número de ticket ISR, nombre del desarrollador y fecha
+1. Pide el requerimiento (pegado o en `.md`). Lo guardas en el paso 3, cuando el
+   ticket ya tiene id, **tal cual, sin resumir ni corregir**.
+2. Pregunta **una sola vez**: número de ticket, nombre del desarrollador y fecha
    (`DD-MM-YYYY`). No los inventes ni los deduzcas del sistema.
-3. `CLI open-ticket --ticket-id ISR-<nro> --nroticket <nro> --desarrollador "<NOMBRE>" --fecha <DD-MM-YYYY> --perfil <perfil>`
+3. `CLI open-ticket --nroticket <nro> --desarrollador "<NOMBRE>" --fecha <DD-MM-YYYY> --perfil <perfil>`
+   El CLI arma el `<id>` con el `prefijo_ticket` del perfil y lo imprime: no lo armes
+   tú. Guarda el requerimiento en `.harness/tickets/<id>/ticket.md`.
    Si avisa que la prueba asistida no está configurada, ofrécele `/harness-setup`
    **una vez** y sigue: no bloquea, sin setup todos los pasos del guion son `humano`.
 4. Invoca la skill `task-planner` para producir `plan.md` y `plan.json`. Si existe
@@ -129,7 +131,8 @@ mismo que debilitar un check.
      la verifica sin que el plan lo pida: el escéptico tiene que mirarlo.
 5. **Escéptico:** `CLI` no lo invoca; lo invocas tú como **subagente `skeptic`, con
    contexto aislado**. Dale el diff, el `criterio_exito`, los `anclajes`, las `citas`
-   y la ruta de `ticket.md`, `checks.json` y el `historial_fallos`. **No le pases tu
+   y la ruta de `ticket.md`, `checks.json`, el `ensayos.json` del intento si existe
+   (lo que el ejecutor ensayó) y el `historial_fallos`. **No le pases tu
    conversación con el ejecutor** — un verificador que leyó el razonamiento ya está
    contaminado. Si tu anfitrión corre los subagentes en segundo plano (ZCode),
    **no termines tu turno mientras el escéptico trabaja**: espera su resultado, que te

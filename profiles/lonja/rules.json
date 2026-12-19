@@ -11,6 +11,7 @@
   ],
   "checks_estructurales": ["pruebas", "aceptacion", "normas_casa"],
   "checks_obligatorios": ["juego_reglas", "pruebas", "aceptacion", "normas_casa"],
+  "rutas_de_verificacion": ["tests/*"],
   "grupos": {
     "juego_reglas": ["sin_azar_global", "solo_biblioteca_estandar"]
   }

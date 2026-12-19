@@ -11,7 +11,7 @@ from unittest import mock
 RAIZ = Path(__file__).resolve().parents[1]
 PERFIL = RAIZ / "profiles" / "crud-api"
 sys.path.insert(0, str(RAIZ / "harness" / "hooks"))
-from lib import checks, contracts  # noqa: E402
+from lib import checks, contracts, verificacion  # noqa: E402
 
 
 def regla(rules: dict, regla_id: str) -> re.Pattern:
@@ -92,6 +92,14 @@ class TestReglasDelPerfil(unittest.TestCase):
         for check in ("no_sql_exec", "no_credenciales", "no_new_deps", "dotnet_build"):
             with self.subTest(check=check):
                 self.assertIn(check, resueltos)
+
+    def test_tocar_una_prueba_que_el_plan_no_nombra_deja_aviso(self):
+        raiz = Path("proyecto").resolve()
+        fase = {"titulo": "Notas", "pasos": ["crear src/NotasApi/Notas.cs"]}
+        tocados = [raiz / "tests" / "NotasApi.Tests" / "NotasTests.cs",
+                   raiz / "src" / "NotasApi" / "Notas.cs"]
+        avisos = verificacion.hallazgos(raiz, tocados, fase, self.rules)
+        self.assertEqual([h["archivo"] for h in avisos], ["tests/NotasApi.Tests/NotasTests.cs"])
 
     def test_no_new_deps_vigila_los_csproj_y_detecta_package_reference(self):
         vigilados = {v.lower() for v in self.rules["no_new_deps"]["vigilar"]}

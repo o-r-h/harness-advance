@@ -97,6 +97,29 @@ def validate_prueba_asistida(data: dict) -> list[str]:
     return errores
 
 
+# El prefijo con el que nació el harness. Sigue siendo el de un perfil que no declara
+# el suyo, para que los proyectos ya desplegados no cambien de ids.
+PREFIJO_TICKET = "ISR"
+
+
+def prefijo_de_ticket(rules: dict | None) -> str:
+    """El prefijo de los ids de ticket del proyecto: `prefijo_ticket` en rules.json.
+    Vacío es válido: el id es el número solo. Lanza ValueError si no sirve de id."""
+    declarado = rules.get("prefijo_ticket") if isinstance(rules, dict) else None
+    if declarado is None:
+        return PREFIJO_TICKET
+    if not isinstance(declarado, str) or (declarado and not RE_TICKET_ID.match(declarado)):
+        raise ValueError(f"prefijo_ticket en rules.json no sirve para armar un id de "
+                         f"ticket ({declarado!r}): usa solo letras, dígitos, '-' o '_', "
+                         f"empezando por letra o dígito, o \"\" para el número solo")
+    return declarado
+
+
+def id_de_ticket(rules: dict | None, nroticket: str) -> str:
+    prefijo = prefijo_de_ticket(rules)
+    return f"{prefijo}-{nroticket}" if prefijo else str(nroticket)
+
+
 def validate_ticket_context(data: dict) -> list[str]:
     if not isinstance(data, dict):
         return ["ticket_context: requerido, objeto JSON"]

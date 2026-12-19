@@ -24,6 +24,7 @@
   },
   "checks_estructurales": ["dotnet_build"],
   "checks_obligatorios": ["api_reglas", "no_new_deps", "build"],
+  "rutas_de_verificacion": ["tests/*"],
   "grupos": {
     "api_reglas": ["no_sql_exec", "no_credenciales", "no_guid_cliente"],
     "build": ["dotnet_build"]

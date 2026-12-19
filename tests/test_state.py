@@ -37,6 +37,25 @@ class TestMaquinaDeEstados(unittest.TestCase):
         estado = self.abrir()
         self.assertEqual(estado["intento_actual"], 2)
 
+    def test_anotar_correccion_llena_el_fallo_del_intento_anterior(self):
+        self.abrir()
+        state.registrar_fallo(self.root, "ISR-110722", "fase_1", "check", "falló")
+        estado = state.anotar_correccion(self.root, "ISR-110722", "fase_1", 1,
+                                         "cambió: a.txt")
+        self.assertEqual(estado["historial_fallos"][0]["correccion_aplicada"],
+                         "cambió: a.txt")
+        self.assertEqual(estado["intento_actual"], 2)      # no mueve el contador
+        self.assertEqual(estado["estado"], "en_correccion")
+
+    def test_anotar_correccion_no_pisa_ni_toca_otros_intentos(self):
+        self.abrir()
+        state.registrar_fallo(self.root, "ISR-110722", "fase_1", "check", "uno")
+        state.anotar_correccion(self.root, "ISR-110722", "fase_1", 1, "cambió: a.txt")
+        state.registrar_fallo(self.root, "ISR-110722", "fase_1", "esceptico", "dos")
+        estado = state.anotar_correccion(self.root, "ISR-110722", "fase_1", 1, "otra cosa")
+        self.assertEqual([f["correccion_aplicada"] for f in estado["historial_fallos"]],
+                         ["cambió: a.txt", ""])
+
     def test_registrar_fallo_incrementa_el_intento_y_deja_en_correccion(self):
         self.abrir()
         estado = state.registrar_fallo(self.root, "ISR-110722", "fase_1",

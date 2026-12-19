@@ -22,7 +22,7 @@ HOOKS = RAIZ / "harness" / "hooks"
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(PRUEBA))
-from lib import contracts, harness  # noqa: E402
+from lib import contracts, harness, verificacion  # noqa: E402
 import deploy  # noqa: E402
 import generar_casos  # noqa: E402
 
@@ -98,6 +98,15 @@ class TestReglasDelPerfil(unittest.TestCase):
                 self.assertIn(check, resueltos)
                 self.assertIn(check, self.rules["checks_estructurales"])
                 self.assertTrue((PERFIL / "checks" / f"{check}.py").is_file())
+
+    def test_tocar_una_prueba_que_el_plan_no_nombra_deja_aviso(self):
+        # En la prueba con Lonja el perfil no lo declaraba y el aviso nunca pudo saltar.
+        raiz = Path("proyecto").resolve()
+        fase = {"titulo": "Amarre", "pasos": ["crear lonja/oficios/amarre.py"]}
+        tocados = [raiz / "tests" / "test_motor.py", raiz / "lonja" / "partida.py"]
+        avisos = verificacion.hallazgos(raiz, tocados, fase, self.rules)
+        self.assertEqual([(h["id"], h["archivo"]) for h in avisos],
+                         [("verificacion_tocada", "tests/test_motor.py")])
 
     def test_el_azar_solo_sale_de_la_semilla(self):
         rx = self.regla("sin_azar_global")

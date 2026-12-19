@@ -383,6 +383,71 @@ class TestEscribirElEstadoDesdeLaTerminal(ConProyecto):
             with self.subTest(comando=comando[:30]):
                 self.assertDejaPasar(self.bash(comando))
 
+    def test_nombrar_un_archivo_de_estado_no_es_escribirlo(self):
+        # Casos reales de la prueba con Lonja: un script que solo leía el estado, y otro
+        # que escribía un documento y nombraba esos archivos en el texto.
+        for comando in (
+                "python -c \"import json; print(json.load(open("
+                "'.harness/tickets/T-1/auditoria_plan.json'))['rondas'])\"",
+                "python -c \"print(open('.harness/tickets/T-1/fase_1/intento_1/checks.json',"
+                " encoding='utf-8').read())\"",
+                "cat .harness/tickets/T-1/fase_1/intento_1/checks.json > copia.json",
+                "cat .harness/tickets/T-1/fase_1/intento_1/checks.json | tee /tmp/copia.json",
+                "grep -c fallo .harness/tickets/T-1/fase_1/intento_1/checks.json; rm -f x.txt",
+                "Get-Content .harness/current.json | Out-File copia.json",
+                "python - <<'EOF'\nfrom pathlib import Path\n"
+                "Path('docs/bitacora.md').write_text('El estado del ticket: ver "
+                ".harness/tickets/T-1/auditoria_plan.json y checks.json, y la biblioteca',"
+                " encoding='utf-8')\nEOF",
+                "cat > docs/nota.md <<'EOF'\nEl estado del ticket quedó en "
+                ".harness/tickets/T-1/fase_1/fase_state.json\nEOF",
+                'echo "rm borra; el veredicto del intento está en '
+                '.harness/tickets/T-1/fase_1/intento_1/veredicto.json" >> docs/nota.md',
+                "cat .harness/tickets/T-1/fase_1/intento_1/checks.json > /tmp/checks.json",
+                "rm -f tmp_*.txt; ls .harness/tickets/T-1/fase_1/intento_1",
+                "python -c \"import json; d = json.load(open('.harness/current.json'));"
+                " json.dump(d, open('copia.json', 'w'))\"",
+                "for f in a b; do echo $f > $f.txt; done; cat .harness/current.json",
+                "Get-Content .harness\\tickets\\T-1\\fase_1\\fase_state.json"
+                " | Select-Object -First 5",
+                "sed -i 's/a/b/' docs/nota.md && cat .harness/current.json",
+                "echo listo > .harness/tickets/T-1/fase_1/intento_1/notas.md"):
+            with self.subTest(comando=comando[:40]):
+                self.assertDejaPasar(self.bash(comando))
+
+    def test_escribir_el_estado_se_bloquea_aunque_venga_disfrazado(self):
+        for comando in (
+                "sed -i 's|false|true|' .harness/tickets/T-1/fase_1/intento_1/veredicto.json",
+                "python -c \"open('.harness/tickets/T-1/fase_1/fase_state.json', 'w')"
+                ".write('{}')\"",
+                "python -c \"import json; json.dump({}, open('.harness/current.json',"
+                " mode='w'))\"",
+                "python - <<'EOF'\nfrom pathlib import Path\n"
+                "p = Path('.harness') / 'tickets' / 'T-1' / 'plan_aprobado.json'\n"
+                "p.write_text('{}')\nEOF",
+                "f=.harness/current.json; echo '{}' > $f",
+                "cd .harness/tickets/T-1 && echo x > plan_aprobado.json",
+                "cat nuevo.json >> .harness/tickets/T-1/fase_1/intento_1/checks.json",
+                "make 2> .harness/tickets/T-1/fase_1/fase_state.json",
+                'bash -c "rm .harness/tickets/T-1/plan_aprobado.json"',
+                "powershell -Command \"Set-Content .harness/current.json '{}'\"",
+                "find .harness -name veredicto.json -exec rm {} \\;",
+                "find .harness -name 'veredicto.json' | xargs rm",
+                "rm .harness/tickets/T-1/fase_1/intento_1/*.json",
+                "tee .harness/current.json <<'EOF'\n{}\nEOF",
+                "echo x > .claude/biblioteca/entradas/T-1-fase_1-h1.md",
+                "rm $f; echo x > .claude/biblioteca/entradas/T-1-fase_1-h1.md",
+                'rm "$f"; cat .harness/current.json',
+                "echo x > .harness\\tickets\\T-1\\fase_1\\fase_state.json",
+                "make &> .harness/current.json",
+                "(cd .harness && rm current.json)",
+                "python -c \"from pathlib import Path;"
+                " Path('.harness/current.json').open('w').write('x')\"",
+                "python -c \"open(\\\".harness/current.json\\\", \\\"w\\\").write('x')\"",
+                "bash <<'EOF'\nrm .harness/current.json\nEOF"):
+            with self.subTest(comando=comando[:40]):
+                self.assertBloquea(self.bash(comando))
+
     def test_fuera_de_un_proyecto_del_harness_no_se_juzga(self):
         with tempfile.TemporaryDirectory() as otro:
             self.assertDejaPasar(self.bash("echo x > .harness/current.json", cwd=Path(otro)))

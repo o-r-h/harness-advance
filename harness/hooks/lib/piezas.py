@@ -6,6 +6,8 @@ que poder decir con qué versión de la pieza corrió cada intento. Dos cosas:
 - El **registro** (`<proyecto>/.claude/piezas.json`, versionado con el proyecto):
   por cada pieza, la lista de sus versiones, cada una con la huella del archivo en
   ese momento, la fecha, una nota y la lección que la motivó.
+  La huella de un check cubre también sus datos: los archivos vecinos con su mismo
+  nombre y otra extensión.
 - La **foto** (`intento_N/piezas.json`): con qué versión de cada pieza corrió ese
   intento. La escribe `run-checks`.
 
@@ -15,12 +17,14 @@ registrar no pierde la versión: queda como `vN + cambios sin registrar`.
 """
 from __future__ import annotations
 
+import glob
 import hashlib
 from pathlib import Path
 
 from . import harness
 
 ARCHIVO = "piezas.json"
+CARPETA_CHECKS = ".claude/checks/"
 LARGO_HUELLA = 12
 
 
@@ -35,6 +39,31 @@ def huella(archivo: Path) -> str | None:
     except OSError:
         return None
     return hashlib.sha256(contenido.replace(b"\r\n", b"\n")).hexdigest()[:LARGO_HUELLA]
+
+
+def datos_de(project_root: Path, relativa: str) -> list[Path]:
+    """Los archivos de datos de un check: sus vecinos en `.claude/checks/` con el mismo
+    nombre y otra extensión (`normas.py` lee `normas.dat`). Solo los checks los tienen."""
+    ruta = Path(relativa)
+    if not relativa.startswith(CARPETA_CHECKS) or ruta.suffix != ".py":
+        return []
+    carpeta = Path(project_root) / ruta.parent
+    return sorted(a for a in carpeta.glob(glob.escape(ruta.stem) + ".*")
+                  if a.is_file() and a.suffix not in (".py", ".pyc"))
+
+
+def huella_de_pieza(project_root: Path, relativa: str) -> str | None:
+    """La huella de una pieza. La de un check con datos cubre también sus datos: si
+    cambian, el check se comporta distinto aunque su `.py` siga igual. Sin datos es la
+    huella del archivo, así que las versiones ya registradas siguen valiendo."""
+    propia = huella(Path(project_root) / relativa)
+    datos = datos_de(project_root, relativa)
+    if propia is None or not datos:
+        return propia
+    resumen = hashlib.sha256(propia.encode("ascii"))
+    for archivo in datos:
+        resumen.update(f"\0{archivo.name}\0{huella(archivo)}".encode("utf-8"))
+    return resumen.hexdigest()[:LARGO_HUELLA]
 
 
 def normalizar(project_root: Path, pieza: str) -> str:
@@ -94,7 +123,7 @@ def registrar(project_root: Path, pieza: str, nota: str, fecha: str,
     relativa = normalizar(project_root, pieza)
     registro = leer(project_root)
     cambios = registro["piezas"].setdefault(relativa, {"cambios": []})["cambios"]
-    actual = huella(Path(project_root) / relativa)
+    actual = huella_de_pieza(project_root, relativa)
     ultimo = cambios[-1] if cambios else None
 
     if ultimo is not None and ultimo["huella"] == actual:
@@ -118,12 +147,16 @@ def estado(project_root: Path, relativa: str, registro: dict | None = None) -> d
     dice si el archivo sigue igual que en esa versión."""
     registro = registro if registro is not None else leer_tolerante(project_root)
     cambios = (registro["piezas"].get(relativa) or {}).get("cambios") or []
-    actual = huella(Path(project_root) / relativa)
+    actual = huella_de_pieza(project_root, relativa)
     ultimo = cambios[-1] if cambios else None
-    return {"ruta": relativa,
-            "version": ultimo["version"] if ultimo else None,
-            "huella": actual,
-            "registrada": bool(ultimo) and ultimo["huella"] == actual}
+    resultado = {"ruta": relativa,
+                 "version": ultimo["version"] if ultimo else None,
+                 "huella": actual,
+                 "registrada": bool(ultimo) and ultimo["huella"] == actual}
+    datos = [a.name for a in datos_de(project_root, relativa)]
+    if datos:
+        resultado["datos"] = datos  # lo que entró en la huella además del .py
+    return resultado
 
 
 def etiqueta(pieza: dict | None) -> str:

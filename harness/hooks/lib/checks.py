@@ -183,6 +183,30 @@ def check_no_new_deps(rel_path: str, agregadas: list[tuple[int, str]],
     return hallazgos
 
 
+def reglas_limpias(declarativos: list[str], hallazgos: list[dict], archivos: int,
+                   rules: dict) -> list[dict]:
+    """Una línea «ok» por cada regla declarativa que corrió y no encontró nada.
+
+    Sin ella, quien lee checks.json no distingue «corrió limpia» de «no corrió». Si
+    algo no pudo correr (el diff, el motor), ninguna regla se da por limpia: no se
+    sabe qué alcanzó a revisar."""
+    if any(h.get("resultado") == "error_check" for h in hallazgos):
+        return []
+    con_hallazgos = {h.get("id") for h in hallazgos}
+    grupos = rules.get("grupos") if isinstance(rules.get("grupos"), dict) else {}
+    lineas = []
+    for regla in dict.fromkeys(declarativos):
+        if regla in con_hallazgos:
+            continue
+        de = sorted(g for g, miembros in grupos.items()
+                    if isinstance(miembros, list) and regla in miembros)
+        detalle = f"sin hallazgos en {archivos} archivo(s) del cambio"
+        if de:
+            detalle += f" (grupo {', '.join(de)})"
+        lineas.append({"id": regla, "resultado": "ok", "detalle": detalle})
+    return lineas
+
+
 def run_file_checks(project_root: Path, file_path: Path, rules: dict,
                     ctx: dict | None, solo: list[str] | None = None,
                     base: dict | None = None) -> list[dict]:

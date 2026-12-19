@@ -135,6 +135,17 @@ class TestSkillOrquestadora(unittest.TestCase):
         self.assertIn("por tu cuenta", self.texto)
 
 
+class TestElIdDelTicketNoEsDeUnSoloProyecto(unittest.TestCase):
+    """`ISR-<número>` es la convención del proyecto donde nació el harness. La skill
+    genérica pide el número y deja que el CLI arme el id con el prefijo del perfil."""
+
+    def test_la_skill_no_arma_el_id_ni_nombra_el_prefijo(self):
+        skill = leer_skill("ticket-loop")
+        self.assertNotIn("ISR", skill)
+        self.assertIn("open-ticket --nroticket", skill)
+        self.assertIn("prefijo_ticket", skill)
+
+
 class TestComandosDeHallazgos(unittest.TestCase):
     COMANDOS = {
         "hallazgo-ok": "resolver-hallazgo --decision ok",
@@ -439,6 +450,18 @@ class TestEsceptico(unittest.TestCase):
         # El humano pudo aceptar seguir sin él: el escéptico no lo da por comprobado.
         self.assertIn("error_check", self.texto)
         self.assertIn("sin_verificar_aceptado", self.texto)
+
+    def test_los_ensayos_son_evidencia(self):
+        """Lo que el ejecutor ensayó antes de entregar lo guarda el harness. Si el
+        escéptico no lo recibe, lo marca como afirmación sin respaldo."""
+        self.assertIn("ensayos.json", self.texto)
+        skill = leer("harness", "skills", "ticket-loop", "SKILL.md")
+        paso = skill[skill.index("5. **Escéptico:**"):skill.index("6. **Guion de prueba:**")]
+        self.assertIn("ensayos.json", paso)
+
+    def test_una_linea_ok_dice_que_el_check_corrio(self):
+        # Sin esto, un grupo de reglas limpio parece un check que nadie corrió.
+        self.assertIn('`resultado: "ok"`', self.texto)
 
 
 class TestProbador(unittest.TestCase):
