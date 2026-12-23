@@ -25,6 +25,7 @@ propuesta igual, indicando la fase cerrada:
 3. Dile al humano la ruta de `cierre.md`, en la carpeta de la fase: el CLI ya dejó ahí
    qué se encontró, quién lo atrapó y qué se corrigió. No lo reescribas ni lo resumas
    de memoria: es una hoja derivada.
+   Si al cerrar la fase el CLI imprimió una tabla de consumo, muéstrala tal cual.
    Muestra el contenido de `hallazgos.md` y explica al humano sus opciones, con la
    referencia completa que trae cada hallazgo (`TICKET/fase_N/hN`):
    `/hallazgo-ok <ref>`, `/hallazgo-editar <ref> "<lección>"`,

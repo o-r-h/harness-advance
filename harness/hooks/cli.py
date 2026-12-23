@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from lib import consumo as lib_consumo, marcas as lib_marcas  # noqa: E402
 from lib import (ajustes, anfitrion, biblioteca, checks, cierre as lib_cierre, contracts,
                  curacion as lib_curacion, doctor, ensayos, gitdiff,
                  hallazgos as lib_hallazgos,  # noqa: E402
@@ -1814,6 +1815,99 @@ def cmd_report(args) -> int:
     return 0
 
 
+# --- Consumo: cada paso del ciclo deja una marca --------------------------------
+# Pasos tras los que el tramo abierto es la fase (o su reflexión, si ya cerró).
+PASOS_DE_FASE = frozenset({"open-fase", "reabrir-fase", "run-checks", "record-veredicto",
+                           "generar-prueba", "record-probador", "record-manual"})
+PASOS_DE_PLAN = frozenset({"record-auditoria", "resumen-plan"})
+PASOS_MARCADOS = PASOS_DE_FASE | PASOS_DE_PLAN | {
+    "open-ticket", "aprobar-plan", "pausar-fase", "record-hallazgos"}
+FASE_CERRADA = state.TERMINALES
+
+
+def _donde(args) -> tuple[Path, str | None, str | None, dict | None]:
+    """(raíz, ticket, fase, estado de la fase) sobre los que actúa el paso."""
+    raiz = resolver_proyecto(args.project)
+    actual = harness.read_current(raiz) or {}
+    ticket = getattr(args, "ticket", None) or actual.get("ticket_id")
+    fase = getattr(args, "fase", None) or actual.get("fase_id")
+    estado = state.leer_fase(raiz, ticket, fase) if ticket and fase else None
+    return raiz, ticket, fase, estado
+
+
+def _tramo_tras(args, raiz: Path, ticket: str, fase: str | None, estado: dict | None,
+                previas: list[dict]) -> tuple[bool, str | None]:
+    """(si el paso marca, qué tramo deja abierto)."""
+    del_ticket = [m["tramo"] for m in previas if m["ticket"] == ticket and m["tramo"]]
+    paso = args.comando
+    if paso == "open-ticket":
+        return True, del_ticket[-1] if del_ticket else "plan"
+    if paso in PASOS_DE_PLAN:
+        return True, "plan"
+    if paso == "aprobar-plan":
+        antes = next((t for t in reversed(del_ticket) if t != "plan"), None)
+        if antes and antes.startswith("fase_"):
+            previo = state.leer_fase(raiz, ticket, antes)
+            if previo and previo["estado"] not in FASE_CERRADA:
+                return True, antes
+        return True, None
+    if paso == "pausar-fase":
+        return True, None
+    if paso == "record-hallazgos":
+        sesion = harness.sesion_actual()
+        mia = next((m for m in reversed(previas) if m["sesion"] == sesion), None)
+        otro = mia and mia["tramo"] and (mia["ticket"], mia["tramo"]) != (
+            ticket, lib_consumo.reflexion(fase))
+        return (False, None) if otro else (True, None)
+    if not estado:
+        return False, None
+    if estado["estado"] in FASE_CERRADA:
+        return True, lib_consumo.reflexion(fase)
+    return True, fase
+
+
+def _tras_el_paso(args, codigo: int, antes: dict | None) -> None:
+    """Marca el paso, recalcula el consumo y muestra el gasto si la fase se cerró."""
+    raiz, ticket, fase, estado = _donde(args)
+    if not ticket:
+        return
+    fallido = codigo != 0
+    if fallido and (args.comando != "run-checks" or codigo not in (1, 3)
+                    or (codigo == 1 and estado == antes)):
+        return
+    previas = lib_marcas.leer(raiz)
+    marca, tramo = _tramo_tras(args, raiz, ticket, fase, estado, previas)
+    if marca:
+        sesion = harness.sesion_actual()
+        anterior = next((m for m in reversed(previas) if m["sesion"] == sesion), None)
+        lib_marcas.anotar(raiz, ticket, args.comando, tramo, sesion, anfitrion.actual())
+        if anterior and anterior["ticket"] != ticket:
+            lib_consumo.guardar(raiz, anterior["ticket"])
+    datos = lib_consumo.guardar(raiz, ticket)
+
+    cerro = bool(estado and estado["estado"] in FASE_CERRADA
+                 and (not antes or antes["estado"] not in FASE_CERRADA))
+    if fase and estado and (cerro or args.comando == "record-hallazgos"):
+        _actualizar_cierre(raiz, ticket, fase, solo_cerrada=False)
+    if not cerro:
+        return
+    print(f"\nConsumo de {ticket} / {fase}\n\n{lib_consumo.texto_de_fase(datos, fase)}")
+    plan = harness.read_json(harness.ticket_dir(raiz, ticket) / "plan.json")
+    estados = [state.leer_fase(raiz, ticket, f["id"]) for f in plan.get("fases") or []]
+    if estados and all(e and e["estado"] == "aprobada" for e in estados):
+        print(f"\n{lib_consumo.texto_de_ticket(datos)}")
+
+
+def _consumo_sin_frenar(funcion, *args):
+    """El consumo es un registro aparte: si falla se avisa y el ciclo sigue igual."""
+    try:
+        return funcion(*args)
+    except Exception as error:  # noqa: BLE001
+        sys.stderr.write(f"HARNESS · no se pudo registrar el consumo: "
+                         f"{type(error).__name__}: {error}\n")
+        return None
+
+
 def construir_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="harness-cli", description=__doc__)
     sub = parser.add_subparsers(dest="comando", required=True)
@@ -2052,8 +2146,16 @@ def construir_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     _forzar_utf8_en_salidas()
     args = construir_parser().parse_args(argv)
+    antes = None
+    if args.comando in PASOS_MARCADOS:
+        donde = _consumo_sin_frenar(_donde, args)
+        antes = donde[3] if donde else None
     try:
-        return args.func(args)
+        codigo = args.func(args)
+        if args.comando in PASOS_MARCADOS:
+            sys.stdout.flush()
+            _consumo_sin_frenar(_tras_el_paso, args, codigo, antes)
+        return codigo
     except state.TransicionInvalida as error:
         return _error(str(error))
     except (OSError, ValueError) as error:
