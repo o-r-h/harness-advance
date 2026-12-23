@@ -28,6 +28,7 @@ checks) es Python puro, así que también se puede usar con otros modelos (ver
   - [El cierre de cada fase](#el-cierre-de-cada-fase)
   - [Versión del agente y de las reglas](#versión-del-agente-y-de-las-reglas)
   - [Curar la biblioteca](#curar-la-biblioteca)
+- [Cuánto gasta](#cuánto-gasta)
 - [Instalación y despliegue](#instalación-y-despliegue)
 - [Uso diario](#uso-diario)
   - [Los comandos de hallazgos, uno por uno](#los-comandos-de-hallazgos-uno-por-uno)
@@ -390,6 +391,20 @@ que todas sus fases estén aprobadas.
 ruta ausente puede ser un archivo generado que git no rastrea, o algo que no es una
 ruta (un endpoint).
 
+
+## Cuánto gasta
+
+El harness anota cuánto tiempo y cuántos tokens lleva cada ticket y cada fase, con su
+modelo y esfuerzo. Lo ves al cerrar una fase y, cuando quieras, con `/consumo`:
+
+| Comando | Qué muestra |
+|---|---|
+| `/consumo` | Todo el proyecto, por ticket, papel y modelo |
+| `/consumo ISR-6` | Ese ticket, tramo por tramo |
+| `/consumo desde=01-12-2026 hasta=31-12-2026` | Lo gastado en ese periodo |
+
+Los tokens salen hoy solo de Claude Code; en ZCode se mide el tiempo. Detalle y precios
+opcionales: [Registro de consumo](docs/tecnico.md#registro-de-consumo).
 
 ## Instalación y despliegue
 

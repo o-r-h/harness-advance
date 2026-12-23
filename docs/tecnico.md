@@ -174,6 +174,7 @@ aceptan `--project <ruta>`; si no se indica, se usa el proyecto del directorio a
 | `senales-biblioteca [--json]` | Solo lectura. Por lección: `usos` (planes de este clon que la anclan; un ancla a una lección fusionada cuenta para su destino), `ultimo_uso`, `rutas_ausentes` (rutas de la señal y la lección que no coinciden por sufijo con ningún archivo del proyecto: los que git rastrea y los nuevos que no ignora, para que una ruta recién creada no cuente como ausente; `null` sin git), `fallas`, `implementada`; y `ultima_curacion` |
 | `record-curacion --archivo <propuesta>` | Valida la propuesta del curador y la guarda en `.harness/curacion.json` (+ `curacion.md`). Rechaza refs fuera de `entradas/` (diciendo adónde fueron si se retiraron), una ref en dos acciones y fusiones que mezclan implementadas con no implementadas. Reemplaza las acciones `propuesto` anteriores, conserva las resueltas; los ids `cN` nunca se reutilizan. No exige ticket |
 | `resolver-curacion --id <cN> --decision ok\|no\|editar [--texto] [--senal] [--quitar <ref>]... [--motivo]` | Aplica, corrige y aplica, o rechaza una acción. `no` exige `--motivo` y lo agrega a `biblioteca/curacion-rechazada.md`. `editar`: en una fusión `--texto`, `--senal` y `--quitar` (no el destino, y deben quedar 2 refs); en una retirada, `--motivo`. Falla sin escribir si una ref ya no está en `entradas/` o la ancla el plan del ticket de `current.json` mientras alguna de sus fases no esté aprobada |
+| `consumo [--ticket] [--desde DD-MM-YYYY] [--hasta DD-MM-YYYY] [--json]` | Solo lectura. Tiempo, llamadas y tokens gastados hasta ahora, por ticket, tramo, papel, modelo y esfuerzo. Es el comando `/consumo`. Ver [Registro de consumo](#registro-de-consumo) |
 | `report [--json]` | Reporte de solo lectura del proyecto: lecciones, hallazgos, fases y piezas. Sin `.harness/` ni biblioteca sale con 0 y cada sección dice que no hay datos. Cómo leerlo: [Cómo leer el reporte](../README.md#cómo-leer-el-reporte) |
 
 ## Estado en disco y contratos
@@ -486,6 +487,35 @@ literalmente (nombres, mensajes, valores, ejemplos). `validate` y `open-fase`
 rechazan el plan si una cita no aparece textual en `ticket.md`; solo se perdonan
 espacios y saltos de línea. El campo es opcional: los planes anteriores siguen
 siendo válidos.
+
+### Registro de consumo
+
+Cada paso del ciclo agrega una línea a `.harness/tickets/<id>/marcas.jsonl`: hora, paso,
+tramo que queda abierto, sesión y herramienta. Los tramos son `plan`, `fase_N` y
+`reflexion fase_N`. En cada marca se recalcula `consumo.json`, así que una fase
+abandonada conserva sus cifras. Solo se guardan números, nunca texto de la conversación.
+
+Hay dos tiempos: **reloj**, lo que duró el tramo sin las pausas (sale de las marcas, con
+las esperas incluidas), y **activo**, sumando los huecos de hasta 5 minutos entre llamadas
+al modelo. Las llamadas, el modelo, el esfuerzo y los tokens los da un lector por
+herramienta. Hoy hay uno, el de Claude Code (`lib/lector_claude.py`), que lee los registros
+de `~/.claude/projects/` (o de `CLAUDE_CONFIG_DIR`); Claude Code los borra a los 30 días y
+lo ya guardado se conserva. **ZCode no tiene lector:** mide el reloj y el resto sale "sin
+datos". Un fallo al leer nunca frena un paso del ciclo.
+
+El gasto de una fase aparece al cerrarla (en la salida y en `cierre.md`), el del ticket al
+cerrar su última fase, y `report` suma el proyecto. Lo que se converse de otra cosa en la
+misma sesión con un tramo abierto se le suma.
+
+El dinero es opcional: con `<proyecto>/.claude/precios.json` se agrega el costo estimado.
+
+```json
+{ "modelos": { "nombre-del-modelo": {
+    "entrada": 3.0, "cache_escrita": 3.75, "cache_leida": 0.3, "salida": 15.0 } } }
+```
+
+Son precios por millón de tokens (los de arriba son de ejemplo) y el nombre es el que
+muestra el informe. Un modelo sin precio queda sin costo.
 
 ### Una fase no debilita lo que la verifica
 

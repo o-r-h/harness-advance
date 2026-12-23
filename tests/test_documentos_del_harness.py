@@ -187,6 +187,14 @@ class TestAgenteEsceptico(unittest.TestCase):
                          {"Read", "Grep", "Glob"})
 
 
+class TestComandoConsumo(unittest.TestCase):
+    def test_traduce_lo_que_escribe_el_humano_y_muestra_la_salida(self):
+        texto = leer("harness", "commands", "consumo.md")
+        for fragmento in ('cli.py" consumo', "--ticket", "desde=", "--desde", "hasta=",
+                          "--hasta", "tal cual", "Termina el turno"):
+            self.assertIn(fragmento, texto)
+
+
 class TestComandoFaseSinVerificar(unittest.TestCase):
     def setUp(self):
         self.texto = leer("harness", "commands", "fase-sin-verificar.md")
