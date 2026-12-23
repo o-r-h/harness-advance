@@ -99,6 +99,11 @@ class TestElEstadoLoEscribeSoloElCli(ConProyecto):
             with self.subTest(archivo=ruta.name):
                 self.assertBloquea(self.editar(ruta))
 
+    def test_las_marcas_y_el_consumo_tampoco(self):
+        for nombre in ("marcas.jsonl", "consumo.json"):
+            with self.subTest(nombre=nombre):
+                self.assertBloquea(self.editar(self.ticket / nombre), nombre)
+
     def test_vale_para_cada_herramienta_que_escribe(self):
         ruta = self.intento / "veredicto.json"
         for herramienta in ("Write", "MultiEdit"):

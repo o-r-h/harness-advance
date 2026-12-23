@@ -369,7 +369,7 @@ y el motivo por stderr, que es lo que el modelo lee.
 terminal (una redirección, `sed -i`, `rm`, `mv`, `tee`, `Set-Content`, un
 `write_text`…): `current.json`, `humano.json`, `ticket_context.json`,
 `ticket_state.json`, `plan_aprobado.json`, `auditoria_plan.json`, `fase_state.json`,
-`base.json`, `base_sucios/`, `hallazgos.json`, `curacion.json`, `cierre.md`,
+`base.json`, `base_sucios/`, `hallazgos.json`, `curacion.json`, `cierre.md`, `marcas.jsonl`, `consumo.json`,
 `checks.json`, `ensayo.json`, `ensayos.json`, `probador.json`, `piezas.json`, `cambio.diff` y `veredicto.json`, dentro de `.harness/`;
 todo `.claude/biblioteca/`, y `.claude/ajustes.json`. `ticket.md` queda protegido desde que su plan está
 aprobado. Lo que el agente escribe para entregarle algo al CLI tiene otro nombre
