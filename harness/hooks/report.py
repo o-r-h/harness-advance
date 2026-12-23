@@ -11,7 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import biblioteca, contracts, curacion, ensayos, harness, piezas, senales  # noqa: E402
+from lib import (biblioteca, consumo, contracts, curacion, ensayos, harness,  # noqa: E402
+                 piezas, senales)
 
 # Lo que puede salir al leer o interpretar un archivo a mano o de una versión vieja.
 _ERRORES_DE_LECTURA = (OSError, ValueError, KeyError, TypeError, AttributeError)
@@ -209,6 +210,18 @@ def _curacion(project_root: Path, ilegibles: list[str]) -> dict:
     }
 
 
+def _consumo(project_root: Path, ilegibles: list[str]) -> dict:
+    try:
+        datos = consumo.resumen(project_root)
+    except OSError:  # la carpeta que no se pudo recorrer ya la anota la lectura de fases
+        return {"por_papel": [], "por_modelo": []}
+    except _ERRORES_DE_LECTURA as error:
+        ilegibles.append(f"consumo: {error}")
+        return {"por_papel": [], "por_modelo": []}
+    return {"por_papel": datos["por_papel"], "por_modelo": datos["por_modelo"],
+            "problema_precios": datos["problema_precios"]}
+
+
 def agregar(project_root: Path) -> dict:
     project_root = Path(project_root)
     ilegibles: list[str] = []
@@ -325,6 +338,7 @@ def agregar(project_root: Path) -> dict:
         "curacion": curacion_datos,
         "esceptico": _esceptico_por_modelo(project_root),
         "piezas": _piezas(project_root),
+        "consumo": _consumo(project_root, ilegibles),
         "ilegibles": sorted(ilegibles),
     }
 
@@ -469,6 +483,15 @@ def _seccion_piezas(datos: dict) -> list[str]:
     return lineas
 
 
+def _seccion_consumo(datos: dict) -> list[str]:
+    c = datos["consumo"]
+    problema = [f"  {c['problema_precios']}"] if c.get("problema_precios") else []
+    if not c["por_papel"]:
+        return [_SIN_DATOS, *problema]
+    return [*consumo.tabla(c["por_papel"], ("papel",)), "",
+            *consumo.tabla(c["por_modelo"], ("modelo", "esfuerzo")), *problema]
+
+
 def render(datos: dict) -> str:
     """El reporte como texto plano."""
     secciones = [
@@ -480,6 +503,7 @@ def render(datos: dict) -> str:
         ("Hallazgos", _seccion_hallazgos(datos)),
         ("Fases", _seccion_fases(datos)),
         ("Piezas", _seccion_piezas(datos)),
+        ("Consumo", _seccion_consumo(datos)),
     ]
     if datos["ilegibles"]:
         secciones.append(("Archivos que no se pudieron leer",

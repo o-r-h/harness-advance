@@ -39,6 +39,7 @@ SOLO_CLI = frozenset({
     "plan_aprobado.json", "auditoria_plan.json", "fase_state.json", "base.json",
     "hallazgos.json", "curacion.json", "cierre.md", "checks.json", "piezas.json",
     "cambio.diff", "veredicto.json", "ensayo.json", "ensayos.json", "probador.json",
+    "marcas.jsonl", "consumo.json",
 })
 CARPETAS_SOLO_CLI = frozenset({"base_sucios"})
 # Los ajustes del proyecto viven en .claude/, fuera de .harness/: los cambia el humano

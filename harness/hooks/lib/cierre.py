@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import biblioteca, ensayos, harness, piezas
+from . import biblioteca, consumo, ensayos, harness, piezas
 
 ARCHIVO = "cierre.md"
 _ERRORES = (OSError, ValueError, KeyError, TypeError, AttributeError)
@@ -200,6 +200,7 @@ def datos(project_root: Path, ticket_id: str, fase_id: str) -> dict:
         "hallazgos_registrados": bool(hallazgos),
         "piezas_por_intento": fotos,
         "piezas_modificadas": piezas.cambios_de(raiz, f"{ticket_id}/{fase_id}/"),
+        "consumo": consumo.texto_de_cierre(raiz, ticket_id, fase_id),
     }
 
 
@@ -325,7 +326,8 @@ def render(d: dict) -> str:
                "## Encontrado", "", *_lineas_encontrado(d)]
     lineas += ["", "## Corregido", "", *_lineas_corregido(d),
                "", "## Aprendido", "", *_lineas_aprendido(d),
-               "", "## Piezas", "", *_lineas_piezas(d)]
+               "", "## Piezas", "", *_lineas_piezas(d),
+               "", "## Consumo", "", d["consumo"]]
     return "\n".join(lineas) + "\n"
 
 
