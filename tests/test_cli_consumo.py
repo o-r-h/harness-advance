@@ -158,5 +158,94 @@ class TestElCicloMarca(Ciclo):
         self.assertEqual(self.tramos()[-1], "fase_1")
 
 
+class TestElCorte(Ciclo):
+    def cerrado(self):
+        self.abrir()
+        self.fase()
+        self.cli("record-manual", "--resultado", "ok")
+
+    def precios(self, contenido):
+        ruta = self.root / ".claude" / "precios.json"
+        ruta.write_text(contenido if isinstance(contenido, str) else json.dumps(contenido),
+                        encoding="utf-8")
+
+    def test_consumo_sin_argumentos_da_una_linea_por_ticket_y_los_totales(self):
+        self.cerrado()
+        salida = self.cli("consumo").stdout
+        self.assertIn(T, salida)
+        self.assertIn("Por papel", salida)
+        self.assertIn("Por modelo", salida)
+        self.assertIn("2 k", salida)  # dos llamadas de 1000 de salida
+
+    def test_consumo_de_un_ticket_va_tramo_por_tramo_y_marca_en_curso(self):
+        self.abrir()
+        self.cli("open-fase", "--fase", "fase_1")
+        salida = self.cli("consumo", "--ticket", T).stdout
+        self.assertIn("plan · reloj", salida)
+        self.assertIn("fase_1 (en curso)", salida)
+
+    def test_desde_hasta_solo_suma_ese_periodo(self):
+        self.cerrado()
+        hoy = datetime.now().strftime("%d-%m-%Y")
+        self.assertIn("modelo-a", self.cli("consumo", "--desde", hoy, "--hasta", hoy).stdout)
+        antes = self.cli("consumo", "--desde", "01-01-2000", "--hasta", "02-01-2000").stdout
+        self.assertNotIn("modelo-a", antes)
+        self.assertIn("sin datos", antes.lower())
+
+    def test_fecha_mal_escrita_es_error(self):
+        for args in (["--desde", "2026-12-01"], ["--desde", "02-12-2026", "--hasta",
+                                                 "01-12-2026"]):
+            with self.subTest(args=args):
+                self.cli("consumo", *args, codigo=1)
+
+    def test_con_precios_muestra_costo(self):
+        self.abrir()
+        self.precios({"modelos": {"modelo-a": {"entrada": 0, "cache_escrita": 0,
+                                               "cache_leida": 0, "salida": 10}}})
+        self.cli("open-fase", "--fase", "fase_1")
+        self.modelo(salida=999_000)
+        salida = self.cli("consumo").stdout  # 1000 del plan + 999 000 de la fase
+        self.assertIn("costo", salida)
+        self.assertIn("10.00", salida)
+
+    def test_un_modelo_sin_precio_no_tiene_costo(self):
+        self.cerrado()
+        self.precios({"modelos": {"otro": {"entrada": 1, "cache_escrita": 1,
+                                           "cache_leida": 1, "salida": 1}}})
+        salida = self.cli("consumo").stdout
+        self.assertNotIn("0.00", salida)
+
+    def test_precios_mal_formados_dan_el_motivo(self):
+        self.cerrado()
+        for malo in ("{roto", {"modelos": {"modelo-a": {"salida": 1}}}, {"modelos": 3}):
+            with self.subTest(malo=malo):
+                self.precios(malo)
+                salida = self.cli("consumo").stdout
+                self.assertIn("precios.json", salida)
+                self.assertNotIn("0.00", salida)
+
+    def test_un_proyecto_sin_marcas_dice_sin_datos(self):
+        self.assertIn("sin datos", self.cli("consumo").stdout.lower())
+        harness.ticket_dir(self.root, "VIEJO-1").mkdir(parents=True)
+        self.assertIn("VIEJO-1", self.cli("consumo").stdout)
+
+    def test_consumo_no_escribe_nada(self):
+        self.abrir()
+        foto = lambda: {p: p.read_bytes() for p in (self.root / ".harness").rglob("*")
+                        if p.is_file()}
+        self.modelo()
+        antes = foto()
+        self.cli("consumo")
+        self.cli("report")
+        self.assertEqual(foto(), antes)
+
+    def test_el_reporte_suma_por_papel_y_modelo(self):
+        self.cerrado()
+        salida = self.cli("report").stdout
+        seccion = salida[salida.index("\nConsumo\n"):]
+        self.assertIn("orquestador", seccion)
+        self.assertIn("modelo-a", seccion)
+
+
 if __name__ == "__main__":
     unittest.main()

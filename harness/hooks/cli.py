@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 import sys
 from pathlib import Path
 
@@ -1815,6 +1815,27 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_consumo(args) -> int:
+    raiz = resolver_proyecto(args.project)
+    if args.ticket and not RE_TICKET_ID.match(args.ticket):
+        return _error(f"--ticket '{args.ticket}' no es un id de ticket")
+    fechas = []
+    for nombre, texto in (("--desde", args.desde), ("--hasta", args.hasta)):
+        try:
+            fechas.append(datetime.strptime(texto, "%d-%m-%Y").date() if texto else None)
+        except ValueError:
+            return _error(f"{nombre} '{texto}': se escribe DD-MM-YYYY")
+    desde, hasta = fechas
+    if desde and hasta and desde > hasta:
+        return _error("--desde es posterior a --hasta")
+    datos = lib_consumo.resumen(raiz, args.ticket, desde, hasta)
+    if args.json:
+        print(json.dumps(datos, ensure_ascii=False, indent=2))
+    else:
+        sys.stdout.write(lib_consumo.render(datos))
+    return 0
+
+
 # --- Consumo: cada paso del ciclo deja una marca --------------------------------
 # Pasos tras los que el tramo abierto es la fase (o su reflexión, si ya cerró).
 PASOS_DE_FASE = frozenset({"open-fase", "reabrir-fase", "run-checks", "record-veredicto",
@@ -1891,11 +1912,13 @@ def _tras_el_paso(args, codigo: int, antes: dict | None) -> None:
         _actualizar_cierre(raiz, ticket, fase, solo_cerrada=False)
     if not cerro:
         return
-    print(f"\nConsumo de {ticket} / {fase}\n\n{lib_consumo.texto_de_fase(datos, fase)}")
+    precios = lib_consumo.leer_precios(raiz)[0]
+    print(f"\nConsumo de {ticket} / {fase}\n\n"
+          f"{lib_consumo.texto_de_fase(datos, fase, precios)}")
     plan = harness.read_json(harness.ticket_dir(raiz, ticket) / "plan.json")
     estados = [state.leer_fase(raiz, ticket, f["id"]) for f in plan.get("fases") or []]
     if estados and all(e and e["estado"] == "aprobada" for e in estados):
-        print(f"\n{lib_consumo.texto_de_ticket(datos)}")
+        print(f"\n{lib_consumo.texto_de_ticket(datos, precios)}")
 
 
 def _consumo_sin_frenar(funcion, *args):
@@ -2139,6 +2162,14 @@ def construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--json", action="store_true", help="Imprime los datos en JSON")
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("consumo", help="Tiempo y tokens gastados hasta ahora; solo lectura")
+    p.add_argument("--project")
+    p.add_argument("--ticket")
+    p.add_argument("--desde", help="DD-MM-YYYY")
+    p.add_argument("--hasta", help="DD-MM-YYYY")
+    p.add_argument("--json", action="store_true", help="Imprime los datos en JSON")
+    p.set_defaults(func=cmd_consumo)
 
     return parser
 

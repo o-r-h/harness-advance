@@ -6,7 +6,7 @@ nunca texto, en `.harness/tickets/<id>/consumo.json`.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 from . import anfitrion, harness, lector_claude, marcas
@@ -44,11 +44,18 @@ def _de_la_sesion(intervalo: dict, leidas: dict) -> list[dict]:
     return leidas[sesion]
 
 
-def calcular(raiz: Path, ticket: str, ahora: datetime,
-             guardadas: dict | None = None) -> dict:
-    """`guardadas` son llamadas ya escritas: cuentan aunque su registro ya no esté."""
+def calcular(raiz: Path, ticket: str, ahora: datetime, guardadas: dict | None = None,
+             ventana: tuple[datetime | None, datetime | None] = (None, None)) -> dict:
+    """`guardadas` son llamadas ya escritas: cuentan aunque su registro ya no esté.
+    `ventana` recorta los intervalos a un periodo."""
     propios = [i for i in marcas.intervalos(marcas.leer(raiz), ahora)
                if i["ticket"] == ticket]
+    desde, hasta = ventana
+    if desde or hasta:
+        for intervalo in propios:
+            intervalo["inicio"] = max(intervalo["inicio"], desde or intervalo["inicio"])
+            intervalo["fin"] = min(intervalo["fin"], hasta or intervalo["fin"])
+        propios = [i for i in propios if i["inicio"] <= i["fin"]]
     tramos: dict[str, dict] = {}
     llamadas: dict[str, dict] = {}
     leidas: dict = {}
@@ -133,20 +140,65 @@ def sumar(llamadas: list[dict], claves: tuple[str, ...]) -> list[dict]:
             valor = llamada.get(campo)
             fila[campo] = None if valor is None or fila[campo] is None \
                 else fila[campo] + valor
+        if "costo" in llamada:
+            previo = fila.get("costo", 0.0)
+            fila["costo"] = None if previo is None or llamada["costo"] is None \
+                else previo + llamada["costo"]
     return [filas[clave] for clave in sorted(filas)]
 
 
 def tabla(filas: list[dict], claves: tuple[str, ...]) -> list[str]:
-    titulos = [*claves, "llamadas", *(c.replace("_", " ") for c in CIFRAS)]
+    con_costo = any("costo" in fila for fila in filas)
+    titulos = [*claves, "llamadas", *(c.replace("_", " ") for c in CIFRAS),
+               *(["costo"] if con_costo else [])]
     lineas = ["| " + " | ".join(titulos) + " |", "|" + "---|" * len(titulos)]
     for fila in filas:
         celdas = [*(str(fila[c]).replace("|", "\\|") for c in claves),
                   str(fila["llamadas"]), *(cifra(fila[c]) for c in CIFRAS)]
+        if con_costo:
+            celdas.append(SIN_DATOS if fila.get("costo") is None else f"{fila['costo']:.2f}")
         lineas.append("| " + " | ".join(celdas) + " |")
     return lineas
 
 
-def texto_de_tramo(datos: dict, nombre: str) -> list[str]:
+def con_costo(llamadas: list[dict], precios: dict | None) -> list[dict]:
+    """Cada llamada con su costo estimado; None si su modelo no tiene precio."""
+    if not precios:
+        return llamadas
+    resultado = []
+    for llamada in llamadas:
+        precio = precios.get(llamada.get("modelo"))
+        costo = None
+        if precio and all(llamada.get(c) is not None for c in CIFRAS):
+            costo = sum(llamada[c] * precio[c] for c in CIFRAS) / 1_000_000
+        resultado.append({**llamada, "costo": costo})
+    return resultado
+
+
+def leer_precios(raiz: Path) -> tuple[dict, str]:
+    """(precios por modelo, problema). El archivo lo escribe el humano y es opcional."""
+    archivo = Path(raiz) / ".claude" / "precios.json"
+    if not archivo.is_file():
+        return {}, ""
+    try:
+        modelos = harness.read_json(archivo)["modelos"]
+        entradas = list(modelos.items())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return {}, f'precios.json no se pudo leer ({error}): se espera {{"modelos": {{…}}}}'
+    buenos, malos = {}, []
+    for modelo, precio in entradas:
+        valido = isinstance(precio, dict) and all(
+            isinstance(precio.get(c), (int, float)) and precio[c] >= 0 for c in CIFRAS)
+        if valido:
+            buenos[modelo] = precio
+        else:
+            malos.append(modelo)
+    problema = (f"precios.json: a {', '.join(malos)} le faltan precios "
+                f"({', '.join(CIFRAS)})") if malos else ""
+    return buenos, problema
+
+
+def texto_de_tramo(datos: dict, nombre: str, precios: dict | None = None) -> list[str]:
     tramo = datos["tramos"][nombre]
     curso = " (en curso)" if tramo["en_curso"] else ""
     lineas = [f"{nombre}{curso} · reloj {duracion(tramo['reloj_s'])} · "
@@ -154,19 +206,19 @@ def texto_de_tramo(datos: dict, nombre: str) -> list[str]:
     llamadas = [l for l in datos.get("llamadas", {}).values() if l["tramo"] == nombre]
     if llamadas:
         claves = ("papel", "modelo", "esfuerzo")
-        lineas += ["", *tabla(sumar(llamadas, claves), claves)]
+        lineas += ["", *tabla(sumar(con_costo(llamadas, precios), claves), claves)]
     lineas += [f"- {SIN_DATOS}: {motivo}" for motivo in tramo["sin_datos"]]
     return lineas
 
 
-def texto_de_fase(datos: dict, fase_id: str) -> str:
+def texto_de_fase(datos: dict, fase_id: str, precios: dict | None = None) -> str:
     nombres = [n for n in (fase_id, reflexion(fase_id)) if n in datos.get("tramos", {})]
     if not nombres:
         return "Sin datos de consumo."
-    return "\n\n".join("\n".join(texto_de_tramo(datos, n)) for n in nombres)
+    return "\n\n".join("\n".join(texto_de_tramo(datos, n, precios)) for n in nombres)
 
 
-def texto_de_ticket(datos: dict) -> str:
+def texto_de_ticket(datos: dict, precios: dict | None = None) -> str:
     lineas = ["Total del ticket", ""]
     for nombre, tramo in datos.get("tramos", {}).items():
         lineas.append(f"- {nombre}: reloj {duracion(tramo['reloj_s'])}, "
@@ -174,5 +226,74 @@ def texto_de_ticket(datos: dict) -> str:
     llamadas = list(datos.get("llamadas", {}).values())
     if llamadas:
         claves = ("papel", "modelo", "esfuerzo")
-        lineas += ["", *tabla(sumar(llamadas, claves), claves)]
+        lineas += ["", *tabla(sumar(con_costo(llamadas, precios), claves), claves)]
     return "\n".join(lineas)
+
+
+# --- El corte: lo gastado hasta ahora ----------------------------------------
+def _local(dia: date) -> datetime:
+    return datetime.combine(dia, time()).astimezone()
+
+
+def resumen(raiz: Path, ticket: str | None = None, desde: date | None = None,
+            hasta: date | None = None, ahora: datetime | None = None) -> dict:
+    """Lo gastado hasta `ahora`, sin escribir nada."""
+    ahora = ahora or datetime.now(timezone.utc)
+    ventana = (_local(desde) if desde else None,
+               _local(hasta + timedelta(days=1)) if hasta else None)
+    carpeta = harness.tickets_dir(raiz)
+    nombres = [ticket] if ticket else sorted(
+        p.name for p in (carpeta.iterdir() if carpeta.is_dir() else []) if p.is_dir())
+    tickets, sin_datos = {}, []
+    for nombre in nombres:
+        datos = calcular(raiz, nombre, ahora, leer_guardado(raiz, nombre).get("llamadas"),
+                         ventana)
+        if datos["tramos"]:
+            tickets[nombre] = datos
+        elif not (desde or hasta):
+            sin_datos.append(f"{nombre}: sin marcas de consumo")
+    llamadas = [l for d in tickets.values() for l in d["llamadas"].values()]
+    precios, problema = leer_precios(raiz)
+    valoradas = con_costo(llamadas, precios)
+    return {"ticket": ticket, "desde": desde.isoformat() if desde else None,
+            "hasta": hasta.isoformat() if hasta else None, "tickets": tickets,
+            "por_papel": sumar(valoradas, ("papel",)),
+            "por_modelo": sumar(valoradas, ("modelo", "esfuerzo")),
+            "precios": precios, "problema_precios": problema, "sin_datos": sin_datos}
+
+
+def _total(tramos: dict, campo: str) -> int | None:
+    valores = [t[campo] for t in tramos.values() if t[campo] is not None]
+    return sum(valores) if valores else None
+
+
+def render(datos: dict) -> str:
+    lineas = ["HARNESS · consumo"]
+    if datos["desde"] or datos["hasta"]:
+        lineas[0] += f" (desde {datos['desde'] or 'el inicio'} hasta " \
+                     f"{datos['hasta'] or 'hoy'})"
+    precios = datos["precios"]
+    if datos["ticket"]:
+        for nombre, ticket in datos["tickets"].items():
+            for tramo in ticket["tramos"]:
+                lineas += ["", *texto_de_tramo(ticket, tramo, precios)]
+    else:
+        for nombre, ticket in datos["tickets"].items():
+            curso = any(t["en_curso"] for t in ticket["tramos"].values())
+            motivos = sorted({m for t in ticket["tramos"].values() for m in t["sin_datos"]})
+            lineas += ["", f"{nombre}{' (en curso)' if curso else ''} · reloj "
+                           f"{duracion(_total(ticket['tramos'], 'reloj_s'))} · activo "
+                           f"{duracion(_total(ticket['tramos'], 'activo_s'))} · "
+                           f"{len(ticket['llamadas'])} llamadas"]
+            lineas += [f"- {SIN_DATOS}: {m}" for m in motivos]
+    if datos["por_papel"]:
+        lineas += ["", "Por papel", "", *tabla(datos["por_papel"], ("papel",)),
+                   "", "Por modelo", "",
+                   *tabla(datos["por_modelo"], ("modelo", "esfuerzo"))]
+    if not datos["tickets"]:
+        lineas += ["", "Sin datos de consumo."]
+    if datos["sin_datos"]:
+        lineas += ["", *(f"- {m}" for m in datos["sin_datos"])]
+    if datos["problema_precios"]:
+        lineas += ["", datos["problema_precios"]]
+    return "\n".join(lineas) + "\n"

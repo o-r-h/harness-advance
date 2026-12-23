@@ -200,7 +200,8 @@ def datos(project_root: Path, ticket_id: str, fase_id: str) -> dict:
         "hallazgos_registrados": bool(hallazgos),
         "piezas_por_intento": fotos,
         "piezas_modificadas": piezas.cambios_de(raiz, f"{ticket_id}/{fase_id}/"),
-        "consumo": consumo.texto_de_fase(consumo.leer_guardado(raiz, ticket_id), fase_id),
+        "consumo": consumo.texto_de_fase(consumo.leer_guardado(raiz, ticket_id), fase_id,
+                                         consumo.leer_precios(raiz)[0]),
     }
 
 
