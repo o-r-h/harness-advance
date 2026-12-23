@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 import sys
 from pathlib import Path
 
@@ -1859,32 +1859,47 @@ def _donde(args) -> tuple[Path, str | None, str | None, dict | None]:
 def _tramo_tras(args, raiz: Path, ticket: str, fase: str | None, estado: dict | None,
                 previas: list[dict]) -> tuple[bool, str | None]:
     """(si el paso marca, qué tramo deja abierto)."""
-    del_ticket = [m["tramo"] for m in previas if m["ticket"] == ticket and m["tramo"]]
+    suyas = [m for m in previas if m["ticket"] == ticket]
+    del_ticket = [m["tramo"] for m in suyas if m["tramo"]]
     paso = args.comando
     if paso == "open-ticket":
-        return True, del_ticket[-1] if del_ticket else "plan"
+        # Se reanuda lo que quedó a medias: un tramo cerrado no se reabre.
+        if suyas:
+            return True, suyas[-1]["tramo"]
+        abiertas = any(harness.ticket_dir(raiz, ticket).glob("fase_*/fase_state.json"))
+        return True, None if abiertas else "plan"
     if paso in PASOS_DE_PLAN:
         return True, "plan"
     if paso == "aprobar-plan":
         antes = next((t for t in reversed(del_ticket) if t != "plan"), None)
         if antes and antes.startswith("fase_"):
             previo = state.leer_fase(raiz, ticket, antes)
-            if previo and previo["estado"] not in FASE_CERRADA:
+            if previo and previo["estado"] not in (*FASE_CERRADA, "pausada"):
                 return True, antes
         return True, None
     if paso == "pausar-fase":
         return True, None
     if paso == "record-hallazgos":
-        sesion = harness.sesion_actual()
-        mia = next((m for m in reversed(previas) if m["sesion"] == sesion), None)
-        otro = mia and mia["tramo"] and (mia["ticket"], mia["tramo"]) != (
-            ticket, lib_consumo.reflexion(fase))
-        return (False, None) if otro else (True, None)
+        return True, None
     if not estado:
         return False, None
     if estado["estado"] in FASE_CERRADA:
         return True, lib_consumo.reflexion(fase)
     return True, fase
+
+
+def _sesion_de_la_reflexion(previas: list[dict], ticket: str, fase: str | None,
+                            sesion: str | None) -> tuple[bool, str | None]:
+    """Registrar los hallazgos cierra su reflexión sin cortar lo que la sesión tenga
+    abierto de otro tramo: (si se marca, con qué sesión)."""
+    abiertos = [i for i in lib_marcas.intervalos(previas, datetime.now(timezone.utc))
+                if i["abierto"]]
+    reflexion = next((i for i in abiertos if (i["ticket"], i["tramo"]) == (
+        ticket, lib_consumo.reflexion(fase))), None)
+    ocupada = any(i["sesion"] == sesion and i is not reflexion for i in abiertos)
+    if reflexion is None:
+        return not ocupada, sesion
+    return True, reflexion["sesion"] if ocupada else sesion
 
 
 def _tras_el_paso(args, codigo: int, antes: dict | None) -> None:
@@ -1898,8 +1913,10 @@ def _tras_el_paso(args, codigo: int, antes: dict | None) -> None:
         return
     previas = lib_marcas.leer(raiz)
     marca, tramo = _tramo_tras(args, raiz, ticket, fase, estado, previas)
+    sesion = harness.sesion_actual()
+    if args.comando == "record-hallazgos":
+        marca, sesion = _sesion_de_la_reflexion(previas, ticket, fase, sesion)
     if marca:
-        sesion = harness.sesion_actual()
         anterior = next((m for m in reversed(previas) if m["sesion"] == sesion), None)
         lib_marcas.anotar(raiz, ticket, args.comando, tramo, sesion, anfitrion.actual())
         if anterior and anterior["ticket"] != ticket:
@@ -1912,7 +1929,9 @@ def _tras_el_paso(args, codigo: int, antes: dict | None) -> None:
         _actualizar_cierre(raiz, ticket, fase, solo_cerrada=False)
     if not cerro:
         return
-    precios = lib_consumo.leer_precios(raiz)[0]
+    precios, problema = lib_consumo.leer_precios(raiz)
+    if problema:
+        print(f"\n{problema}")
     print(f"\nConsumo de {ticket} / {fase}\n\n"
           f"{lib_consumo.texto_de_fase(datos, fase, precios)}")
     plan = harness.read_json(harness.ticket_dir(raiz, ticket) / "plan.json")

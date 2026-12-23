@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 PRINCIPAL = "orquestador"
@@ -33,6 +34,22 @@ def _papel(archivo: Path) -> str:
         return "subagente"
 
 
+def entero(valor) -> int | None:
+    return valor if type(valor) is int and valor >= 0 else None
+
+
+def hora_valida(valor) -> bool:
+    """Una fecha ISO con zona: sin zona no se puede comparar con las marcas."""
+    try:
+        return datetime.fromisoformat(valor).tzinfo is not None
+    except (TypeError, ValueError):
+        return False
+
+
+def _texto(valor) -> str | None:
+    return valor if isinstance(valor, str) else None
+
+
 def _leer(archivo: Path, papel: str, llamadas: dict) -> None:
     with archivo.open(encoding="utf-8", errors="replace") as lineas:
         for linea in lineas:
@@ -42,12 +59,12 @@ def _leer(archivo: Path, papel: str, llamadas: dict) -> None:
                     continue
                 mensaje = dato["message"]
                 usage = mensaje["usage"]
-                if mensaje.get("model") == "<synthetic>":
+                if mensaje.get("model") == "<synthetic>" or not hora_valida(dato["timestamp"]):
                     continue
-                llamada = {"id": str(mensaje["id"]), "hora": str(dato["timestamp"]),
-                           "papel": papel, "modelo": mensaje.get("model"),
-                           "esfuerzo": dato.get("effort")}
-                llamada.update({nombre: usage.get(clave) for nombre, clave in CAMPOS})
+                llamada = {"id": str(mensaje["id"]), "hora": dato["timestamp"],
+                           "papel": papel, "modelo": _texto(mensaje.get("model")),
+                           "esfuerzo": _texto(dato.get("effort"))}
+                llamada.update({nombre: entero(usage.get(clave)) for nombre, clave in CAMPOS})
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
             # Una respuesta ocupa varias líneas con las cifras repetidas: vale la última.

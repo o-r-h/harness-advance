@@ -110,5 +110,18 @@ class TestGuardar(ConRegistros):
         self.assertNotIn("MARCADOR-SECRETO", texto)
 
 
+class TestLoGuardadoConOtraForma(ConRegistros):
+    def test_una_llamada_guardada_rara_se_descarta(self):
+        self.marca(0, "T-1", "fase_1")
+        archivo = harness.ticket_dir(self.root, "T-1") / consumo.ARCHIVO
+        buena = {"hora": seg(5).isoformat(), "tramo": "fase_1", "sesion": "s1",
+                 "salida": 1}
+        harness.write_json(archivo, {"llamadas": {
+            "a": buena, "b": {**buena, "salida": {"x": 1}}, "c": {**buena, "hora": 3},
+            "d": "nada", "e": {"salida": 1}}})
+        datos = consumo.guardar(self.root, "T-1", seg(30))
+        self.assertEqual(sorted(datos["llamadas"]), ["a"])
+
+
 if __name__ == "__main__":
     unittest.main()

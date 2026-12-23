@@ -100,5 +100,22 @@ class TestLectorClaude(Base):
                 lector_claude.llamadas(malo, self.carpeta)
 
 
+class TestValoresRaros(Base):
+    def test_una_cifra_que_no_es_entero_queda_en_null(self):
+        linea = respuesta("m1", salida={"x": 1})
+        linea["effort"] = ["high"]
+        linea["message"]["model"] = 7
+        linea["message"]["usage"]["input_tokens"] = True
+        self.principal(linea)
+        llamada = self.leer()[0]
+        self.assertEqual((llamada["salida"], llamada["entrada"], llamada["esfuerzo"],
+                          llamada["modelo"]), (None, None, None, None))
+
+    def test_una_hora_que_no_se_entiende_se_salta(self):
+        self.principal(respuesta("m1", hora=1766000000), respuesta("m2", hora="ayer"),
+                       respuesta("m3", hora="2026-12-01T10:00:00"), respuesta("m4"))
+        self.assertEqual([l["id"] for l in self.leer()], ["m4"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -70,5 +70,14 @@ class TestIntervalos(Base):
         self.assertEqual(len(marcas.leer(self.root)), 2)
 
 
+class TestOtraSesionDelMismoTicket(Base):
+    def test_un_paso_del_ticket_en_otra_sesion_cierra_el_tramo(self):
+        self.marca(0, "T-1", "fase_1", "s1")
+        self.marca(5, "T-1", "reflexion fase_1", "s2")
+        self.marca(8, "T-1", None, None)
+        self.assertEqual(self.intervalos(), [("T-1", "fase_1", "s1", 300, False),
+                                             ("T-1", "reflexion fase_1", "s2", 180, False)])
+
+
 if __name__ == "__main__":
     unittest.main()

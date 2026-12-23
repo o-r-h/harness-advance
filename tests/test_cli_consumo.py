@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 RAIZ = Path(__file__).resolve().parents[1]
 CLI = RAIZ / "harness" / "hooks" / "cli.py"
@@ -245,6 +246,69 @@ class TestElCorte(Ciclo):
         seccion = salida[salida.index("\nConsumo\n"):]
         self.assertIn("orquestador", seccion)
         self.assertIn("modelo-a", seccion)
+
+
+class TestLoQueEncontroLaRevision(Ciclo):
+    def test_un_consumo_ilegible_no_frena_el_cierre(self):
+        self.abrir()
+        self.fase()
+        self.modelo()
+        ruta = harness.ticket_dir(self.root, T) / consumo.ARCHIVO
+        harness.write_json(ruta, {"tramos": {"fase_1": {}}, "llamadas": {}})
+        archivo = harness.ticket_dir(self.root, T) / marcas.ARCHIVO
+        archivo.unlink()
+        archivo.mkdir()  # nada puede recalcular: el cierre lee lo roto
+        salida = self.cli("record-manual", "--resultado", "ok")
+        self.assertNotIn("Traceback", salida.stderr)
+        self.cli("cierre", "--ticket", T, "--fase", "fase_1")
+
+    def test_el_plan_aprobado_en_otra_sesion_no_queda_en_curso(self):
+        self.abrir()
+        self.cli("aprobar-plan", "--sin-auditar", "prueba", sesion="s2")
+        self.assertNotIn("en curso", self.cli("consumo").stdout)
+
+    def test_hallazgos_tras_cerrar_desde_la_terminal_no_dejan_tramos_abiertos(self):
+        self.abrir()
+        self.fase()
+        self.cli("record-manual", "--resultado", "ok", sesion="")
+        ruta = self.root / ".harness" / "h.json"
+        harness.write_json(ruta, {"fase_id": "fase_1", "hallazgos": []})
+        self.cli("record-hallazgos", "--archivo", str(ruta))
+        self.assertNotIn("en curso", self.cli("consumo").stdout)
+
+    def test_volver_a_un_ticket_terminado_no_reabre_nada(self):
+        self.abrir()
+        self.fase()
+        self.cli("record-manual", "--resultado", "ok")
+        ruta = self.root / ".harness" / "h.json"
+        harness.write_json(ruta, {"fase_id": "fase_1", "hallazgos": []})
+        self.cli("record-hallazgos", "--archivo", str(ruta))
+        self.cli("open-ticket", "--ticket-id", T, "--nroticket", "1", "--desarrollador", "X",
+                 "--fecha", "02-12-2026", "--perfil", PERFIL)
+        self.assertIsNone(self.tramos()[-1])
+
+    def test_aprobar_el_plan_no_reabre_una_fase_pausada(self):
+        self.abrir()
+        self.cli("open-fase", "--fase", "fase_1")
+        self.cli("pausar-fase")
+        self.cli("aprobar-plan", "--sin-auditar", "prueba")
+        self.assertIsNone(self.tramos()[-1])
+
+    def test_el_motivo_de_los_precios_sale_en_el_reporte_y_en_el_cierre(self):
+        self.abrir()
+        (self.root / ".claude" / "precios.json").write_text("{roto", encoding="utf-8")
+        self.fase()
+        salida = self.cli("record-manual", "--resultado", "ok").stdout
+        cierre = (harness.fase_dir(self.root, T, "fase_1") / "cierre.md").read_text("utf-8")
+        for texto in (salida, cierre, self.cli("report").stdout):
+            self.assertIn("precios.json", texto)
+
+    def test_resumen_lee_las_marcas_una_vez(self):
+        for ticket in ("A-1", "A-2", "A-3"):
+            marcas.anotar(self.root, ticket, "p", "plan", "s1", "claude")
+        with mock.patch.object(consumo.marcas, "leer", wraps=marcas.leer) as leer:
+            consumo.resumen(self.root)
+        self.assertEqual(leer.call_count, 1)
 
 
 if __name__ == "__main__":

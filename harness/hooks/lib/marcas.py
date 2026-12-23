@@ -44,7 +44,8 @@ def leer(raiz: Path) -> list[dict]:
 
 def intervalos(marcas: list[dict], ahora: datetime) -> list[dict]:
     """Cada marca con tramo abre un intervalo que termina en la primera marca posterior
-    de su sesión (de cualquier ticket) o de su mismo tramo; sin ninguna, sigue abierto."""
+    de su sesión (de cualquier ticket) o de su ticket (desde cualquier sesión: el ciclo de
+    un ticket es uno solo); sin ninguna, sigue abierto."""
     resultado = []
     for n, marca in enumerate(marcas):
         if not marca["tramo"]:
@@ -52,8 +53,7 @@ def intervalos(marcas: list[dict], ahora: datetime) -> list[dict]:
         inicio = datetime.fromisoformat(marca["hora"])
         siguiente = next(
             (m for m in marcas[n + 1:]
-             if m["sesion"] == marca["sesion"]
-             or (m["ticket"], m["tramo"]) == (marca["ticket"], marca["tramo"])), None)
+             if m["sesion"] == marca["sesion"] or m["ticket"] == marca["ticket"]), None)
         fin = datetime.fromisoformat(siguiente["hora"]) if siguiente else max(ahora, inicio)
         resultado.append({"ticket": marca["ticket"], "tramo": marca["tramo"],
                           "sesion": marca["sesion"], "herramienta": marca["herramienta"],

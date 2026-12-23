@@ -45,11 +45,14 @@ def _de_la_sesion(intervalo: dict, leidas: dict) -> list[dict]:
 
 
 def calcular(raiz: Path, ticket: str, ahora: datetime, guardadas: dict | None = None,
-             ventana: tuple[datetime | None, datetime | None] = (None, None)) -> dict:
+             ventana: tuple[datetime | None, datetime | None] = (None, None),
+             todos: list[dict] | None = None, leidas: dict | None = None) -> dict:
     """`guardadas` son llamadas ya escritas: cuentan aunque su registro ya no esté.
-    `ventana` recorta los intervalos a un periodo."""
-    propios = [i for i in marcas.intervalos(marcas.leer(raiz), ahora)
-               if i["ticket"] == ticket]
+    `ventana` recorta los intervalos a un periodo. `todos` (los intervalos del proyecto) y
+    `leidas` (las sesiones ya leídas) evitan releer lo mismo por cada ticket."""
+    if todos is None:
+        todos = marcas.intervalos(marcas.leer(raiz), ahora)
+    propios = [dict(i) for i in todos if i["ticket"] == ticket]
     desde, hasta = ventana
     if desde or hasta:
         for intervalo in propios:
@@ -58,7 +61,7 @@ def calcular(raiz: Path, ticket: str, ahora: datetime, guardadas: dict | None = 
         propios = [i for i in propios if i["inicio"] <= i["fin"]]
     tramos: dict[str, dict] = {}
     llamadas: dict[str, dict] = {}
-    leidas: dict = {}
+    leidas = {} if leidas is None else leidas
     for intervalo in propios:
         tramo = tramos.setdefault(intervalo["tramo"], {
             "reloj_s": 0, "activo_s": None, "en_curso": False, "sin_datos": []})
@@ -88,12 +91,23 @@ def calcular(raiz: Path, ticket: str, ahora: datetime, guardadas: dict | None = 
     return {"tramos": tramos, "llamadas": llamadas}
 
 
+def _sirve(llamada) -> bool:
+    return (isinstance(llamada, dict) and lector_claude.hora_valida(llamada.get("hora"))
+            and isinstance(llamada.get("tramo"), str)
+            and all(llamada.get(c) is None or lector_claude.entero(llamada[c]) is not None
+                    for c in CIFRAS)
+            and all(isinstance(llamada.get(c), (str, type(None)))
+                    for c in ("sesion", "papel", "modelo", "esfuerzo")))
+
+
 def leer_guardado(raiz: Path, ticket: str) -> dict:
+    """Lo escrito en consumo.json, sin las llamadas que no tengan la forma esperada."""
     archivo = harness.ticket_dir(raiz, ticket) / ARCHIVO
     try:
         datos = harness.read_json(archivo)
-        return datos if isinstance(datos.get("llamadas"), dict) else {}
-    except (OSError, ValueError, AttributeError):
+        buenas = {i: l for i, l in datos["llamadas"].items() if _sirve(l)}
+        return {**datos, "llamadas": buenas}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
 
@@ -218,6 +232,16 @@ def texto_de_fase(datos: dict, fase_id: str, precios: dict | None = None) -> str
     return "\n\n".join("\n".join(texto_de_tramo(datos, n, precios)) for n in nombres)
 
 
+def texto_de_cierre(raiz: Path, ticket: str, fase_id: str) -> str:
+    """La sección de consumo del cierre. Nunca lanza: el cierre no depende de ella."""
+    try:
+        precios, problema = leer_precios(raiz)
+        texto = texto_de_fase(leer_guardado(raiz, ticket), fase_id, precios)
+    except Exception as error:  # noqa: BLE001
+        return f"Sin datos de consumo ({type(error).__name__}: {error})."
+    return f"{texto}\n\n{problema}" if problema else texto
+
+
 def texto_de_ticket(datos: dict, precios: dict | None = None) -> str:
     lineas = ["Total del ticket", ""]
     for nombre, tramo in datos.get("tramos", {}).items():
@@ -245,9 +269,10 @@ def resumen(raiz: Path, ticket: str | None = None, desde: date | None = None,
     nombres = [ticket] if ticket else sorted(
         p.name for p in (carpeta.iterdir() if carpeta.is_dir() else []) if p.is_dir())
     tickets, sin_datos = {}, []
+    todos, leidas = marcas.intervalos(marcas.leer(raiz), ahora), {}
     for nombre in nombres:
         datos = calcular(raiz, nombre, ahora, leer_guardado(raiz, nombre).get("llamadas"),
-                         ventana)
+                         ventana, todos, leidas)
         if datos["tramos"]:
             tickets[nombre] = datos
         elif not (desde or hasta):

@@ -218,7 +218,8 @@ def _consumo(project_root: Path, ilegibles: list[str]) -> dict:
     except _ERRORES_DE_LECTURA as error:
         ilegibles.append(f"consumo: {error}")
         return {"por_papel": [], "por_modelo": []}
-    return {"por_papel": datos["por_papel"], "por_modelo": datos["por_modelo"]}
+    return {"por_papel": datos["por_papel"], "por_modelo": datos["por_modelo"],
+            "problema_precios": datos["problema_precios"]}
 
 
 def agregar(project_root: Path) -> dict:
@@ -484,10 +485,11 @@ def _seccion_piezas(datos: dict) -> list[str]:
 
 def _seccion_consumo(datos: dict) -> list[str]:
     c = datos["consumo"]
+    problema = [f"  {c['problema_precios']}"] if c.get("problema_precios") else []
     if not c["por_papel"]:
-        return [_SIN_DATOS]
+        return [_SIN_DATOS, *problema]
     return [*consumo.tabla(c["por_papel"], ("papel",)), "",
-            *consumo.tabla(c["por_modelo"], ("modelo", "esfuerzo"))]
+            *consumo.tabla(c["por_modelo"], ("modelo", "esfuerzo")), *problema]
 
 
 def render(datos: dict) -> str:
